@@ -103,7 +103,9 @@ class Autopilot:
         sid = s["id"]
         if s["analyse_status"] != "fertig" or self._erledigt(sid):
             return
-        if self.db.eine("SELECT id FROM wetten WHERE spiel_id=? AND status != 'entwurf'", (sid,)):
+        # schon erledigt: eigene (automatische) Wette oder eine echte Wette von Hand – manuelle Probeläufe zählen nicht
+        if self.db.eine("SELECT id FROM wetten WHERE spiel_id=? AND status != 'entwurf' "
+                        "AND (automatisch=1 OR (probelauf=0 AND status != 'nicht_platziert'))", (sid,)):
             self._merke(sid)
             return
         paarung = f"{s['heim']} – {s['auswaerts']}"

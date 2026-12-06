@@ -138,3 +138,12 @@ def test_einschalten_verlangt_zusatzbestaetigung(cfg, db):
     assert cfg.e("autopilot.aktiv") is True
     with pytest.raises(AppFehler):
         a.einstellungen_speichern({"autopilot.einsatz": 5}, bestaetigt=True)   # über Maximaleinsatz
+
+
+async def test_manuelle_probelaeufe_blockieren_den_autopiloten_nicht(app, db):
+    spiel_anlegen(db, sid="1", minuten=30)
+    fertig_bewertet(db, "1")
+    db.ausfuehren("INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, status, probelauf, erstellt)"
+                  " VALUES('1','1',1.0,2.0,'probelauf_ok',1,?)", (jetzt_utc(),))
+    await app.autopilot.takt()
+    assert db.wert("SELECT COUNT(*) FROM wetten WHERE spiel_id='1' AND automatisch=1") == 1
