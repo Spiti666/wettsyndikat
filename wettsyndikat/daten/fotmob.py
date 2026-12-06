@@ -1,0 +1,173 @@
+"""FotMob: Spielplan, Tabelle, Form, xG, Heim-/Auswärtsbilanz, Verletzte,
+Aufstellungen und Ergebnisse (Abschnitt 2, Schritte 1, 2, 5 und 9).
+
+FotMob liefert die Daten als JSON im HTML der Seite (Next.js, ``__NEXT_DATA__``).
+Die App liest sie direkt per HTTP; schlägt das fehl, über einen Tab im
+verbundenen Chrome. Fehlende Angaben werden als „nicht gefunden" markiert.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from datetime import date
+from typing import Any
+
+import httpx
+
+from .. import zeit
+from ..config import Konfig
+
+log = logging.getLogger(__name__)
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+      "Chrome/131.0 Safari/537.36")
+_NEXT = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+
+
+class FotMobFehler(Exception):
+    pass
+
+
+def _next_data(html: str) -> dict:
+    m = _NEXT.search(html)
+    if not m:
+        raise FotMobFehler("Keine Daten auf der FotMob-Seite gefunden")
+    return json.loads(m.group(1))["props"]["pageProps"]
+
+
+class FotMob:
+    def __init__(self, cfg: Konfig, chrome=None):
+        self.cfg = cfg
+        self.chrome = chrome
+        self._cache: dict[str, tuple[float, dict]] = {}
+
+    def _sel(self, schluessel: str, standard=None):
+        return self.cfg.sel(f"fotmob.{schluessel}", standard)
+
+    async def seite(self, url: str, *, max_alter: float = 0) -> dict:
+        """pageProps einer FotMob-Seite (mit kurzem Cache)."""
+        if max_alter and url in self._cache and time.monotonic() - self._cache[url][0] < max_alter:
+            return self._cache[url][1]
+        fehler = None
+        try:
+            async with httpx.AsyncClient(headers={"User-Agent": UA, "Accept-Language": "de-DE,de;q=0.9"},
+                                         follow_redirects=True, timeout=25) as c:
+                r = await c.get(url)
+                r.raise_for_status()
+                daten = _next_data(r.text)
+                self._cache[url] = (time.monotonic(), daten)
+                return daten
+        except Exception as ex:  # noqa: BLE001
+            fehler = ex
+            log.info("FotMob per HTTP fehlgeschlagen (%s), versuche Chrome", ex)
+        if self.chrome is not None:
+            page = None
+            try:
+                page = await self.chrome.neue_seite()
+                await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                daten = _next_data(await page.content())
+                self._cache[url] = (time.monotonic(), daten)
+                return daten
+            except Exception as ex:  # noqa: BLE001
+                fehler = ex
+            finally:
+                if page is not None:
+                    await self.chrome.schliessen(page)
+        raise FotMobFehler(f"FotMob nicht erreichbar: {fehler}")
+
+    # -- Spielplan -------------------------------------------------------------
+    def _liga_url(self, liga: str, vorlage: str) -> str:
+        info = self._sel("ligen")[liga]
+        return self._sel(vorlage).format(id=info["id"], slug=info["slug"])
+
+    async def spieltag(self, datum: date) -> list[dict]:
+        """Alle Spiele beider Ligen am (lokalen) Datum, mit Anpfiffzeit."""
+        spiele = []
+        for liga in self._sel("ligen"):
+            pp = await self.seite(self._liga_url(liga, "liga_url"), max_alter=300)
+            for m in (pp.get("fixtures") or {}).get("allMatches", []):
+                st = m.get("status") or {}
+                utc = st.get("utcTime")
+                if not utc:
+                    continue
+                anpfiff = zeit.parse(utc)
+                if zeit.datum_lokal(anpfiff) != datum or st.get("cancelled"):
+                    continue
+                spiele.append({
+                    "id": str(m["id"]),
+                    "liga": liga,
+                    "heim": m["home"]["name"],
+                    "auswaerts": m["away"]["name"],
+                    "heim_id": str(m["home"].get("id", "")),
+                    "auswaerts_id": str(m["away"].get("id", "")),
+                    "anpfiff": zeit.iso(anpfiff),
+                    # Die ID-Adresse zeigt immer genau dieses Spiel (die Slug-Adresse
+                    # zeigt nur die nächste Begegnung der beiden Teams).
+                    "url": self._sel("spiel_url").format(id=m["id"]),
+                    "gestartet": bool(st.get("started")),
+                    "beendet": bool(st.get("finished")),
+                })
+        spiele.sort(key=lambda s: (s["anpfiff"], s["liga"], s["id"]))
+        return spiele
+
+    async def spiel(self, spiel_id: str, url: str | None = None, *, max_alter: float = 0) -> dict:
+        return await self.seite(url or self._sel("spiel_url").format(id=spiel_id), max_alter=max_alter)
+
+    async def liga(self, liga: str) -> dict:
+        return await self.seite(self._liga_url(liga, "liga_url"), max_alter=600)
+
+    # -- Auswertung der Seiten ---------------------------------------------------
+    def aufstellung(self, pp: dict) -> dict:
+        lu = ((pp.get("content") or {}).get("lineup")) or {}
+        typ = str(lu.get("lineupType") or "")
+        vorl = [str(x).lower() for x in self._sel("vorlaeufige_aufstellungstypen", ["predicted"])]
+        hat = bool(lu.get("homeTeam") and (lu["homeTeam"].get("starters")))
+        aus = {"vorhanden": hat, "typ": typ, "offiziell": hat and typ.lower() not in vorl, "quelle": lu.get("source")}
+        for seite in ("homeTeam", "awayTeam"):
+            t = lu.get(seite) or {}
+            fehlend = []
+            for p in t.get("unavailable") or []:
+                u = p.get("unavailability") or {}
+                art = {"injury": "Verletzung", "suspension": "Sperre", "international": "Länderspiel"}.get(
+                    str(u.get("type", "")).lower(), str(u.get("type") or "unbekannt"))
+                fehlend.append({"name": p.get("name"), "art": art, "rueckkehr": u.get("expectedReturn")})
+            aus["heim" if seite == "homeTeam" else "auswaerts"] = {
+                "name": t.get("name"),
+                "formation": t.get("formation"),
+                "startelf": [p.get("name") for p in t.get("starters") or []],
+                "trainer": (t.get("coach") or {}).get("name") if isinstance(t.get("coach"), dict) else None,
+                "fehlend": fehlend,
+            }
+        return aus
+
+    @staticmethod
+    def ergebnis(pp: dict) -> dict:
+        hd = pp.get("header") or {}
+        st = hd.get("status") or {}
+        teams = hd.get("teams") or []
+        aus = {"beendet": bool(st.get("finished")), "abgesagt": bool(st.get("cancelled")),
+               "gestartet": bool(st.get("started")), "tore_heim": None, "tore_auswaerts": None, "ergebnis": None}
+        reason = ((st.get("reason") or {}).get("short") or "").upper()
+        if aus["beendet"] and len(teams) == 2:
+            # Nur reguläre Spielzeit: In Liga-Spielen gibt es keine Verlängerung.
+            th, ta = teams[0].get("score"), teams[1].get("score")
+            if th is not None and ta is not None:
+                aus.update(tore_heim=int(th), tore_auswaerts=int(ta))
+                aus["ergebnis"] = "1" if th > ta else ("2" if ta > th else "X")
+        aus["status_kurz"] = reason
+        return aus
+
+    @staticmethod
+    def tabelle(liga_pp: dict) -> dict:
+        """Tabellen (all/home/away/form/xg) und Form je Team-ID."""
+        try:
+            t0 = (liga_pp.get("table") or [])[0]
+            data = t0["data"]
+        except (IndexError, KeyError, TypeError):
+            return {}
+        tabellen = data.get("table") or {}
+        aus: dict[str, Any] = {k: {str(r.get("id")): r for r in tabellen.get(k, [])} for k in ("all", "home", "away", "form", "xg")}
+        aus["teamForm"] = {str(k): v for k, v in (t0.get("teamForm") or {}).items()}
+        return aus

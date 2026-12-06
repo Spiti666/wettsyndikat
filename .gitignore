@@ -9,7 +9,7 @@ bridge/node_modules/
 node_modules/
 
 # Lokale Daten der App: Datenbank, Screenshots, Protokolle – bleiben auf dem Rechner
-daten/
+/daten/
 *.log
 *.sqlite
 *.sqlite-wal
