@@ -20,3 +20,7 @@ config/*.tmp
 *.tmp
 Thumbs.db
 .DS_Store
+
+# Bauauftrag (bleibt lokal, nicht veröffentlichen)
+master.md
+*.pdf

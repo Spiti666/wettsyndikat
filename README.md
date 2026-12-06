@@ -4,7 +4,7 @@
 
 > **Grundprinzip:** Die KIs rechnen und empfehlen, der Mensch entscheidet. Die App setzt nur, was Sie ausdrücklich ausgewählt und bestätigt haben: nie mehr, nie etwas anderes, nie unter der vereinbarten Mindestquote.
 
-Umgesetzt nach dem Bauauftrag [`master.md`](master.md) („Wettsyndikat – Master-Prompt v1.0“). Den Stand der Abnahmetests zeigt [`TESTBERICHT.md`](TESTBERICHT.md).
+Umgesetzt nach dem Bauauftrag „Wettsyndikat – Master-Prompt v1.0“. Den Stand der Abnahmetests zeigt [`TESTBERICHT.md`](TESTBERICHT.md).
 
 ### Funktionen auf einen Blick
 
@@ -43,7 +43,7 @@ Tests: `tests_starten.bat` oder `.venv\Scripts\python -m pytest`.
 | `config/` | Einstellungen, Prompts, Selektoren, Teamnamen (YAML, vom Nutzer änderbar) |
 | `tests/` | Abnahmetests (pytest, teils mit nachgebauten Seiten im echten Chrome) |
 | `*.bat` | Installation, Start, Chrome-Start, Tests |
-| `master.md` · `TESTBERICHT.md` | Bauauftrag und Testbericht |
+| `TESTBERICHT.md` | Testbericht zu allen Abnahmetests |
 
 Nicht im Repository (bleibt lokal): `daten/` mit Datenbank, Screenshots und Protokollen, `.venv/` und `bridge/node_modules/`.
 
