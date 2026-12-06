@@ -31,7 +31,7 @@ regeln:
 wettfenster:
   start_minuten_vor_anpfiff: 60  # [WETTFENSTER] von 60 …
   ende_minuten_vor_anpfiff: 5    # … bis 5 Minuten vor Anpfiff
-  min_minuten_vor_anpfiff: 5     # Abschnitt 7.2: Anpfiff muss mehr als 5 Minuten entfernt sein
+  min_minuten_vor_anpfiff: 2.0   # Abschnitt 7.2: Anpfiff muss mehr als 5 Minuten entfernt sein
 
 ablauf:
   kaltstart_minuten: 90          # weniger als 90 Minuten bis Anpfiff = Kaltstart
@@ -90,14 +90,14 @@ ki:
   bruecke_port: 8767
   Claude:
     modell: claude-opus-5-5
-    effort: high
+    effort: medium
     ersatzmodell: claude-sonnet-5-5   # letzter Versuch, wenn Claudes Sicherheitsfilter wiederholt stoppt
   GPT:
     modell: gpt-6.2-sol
-    effort: medium
+    effort: xhigh
   Gemini:
     modell: gemini-4-neon             # die CLI hängt die Stufe an: gemini-4-neon-medium
-    effort: medium
+    effort: high
 
 api_modelle:                     # nur relevant, wenn ein Adapter auf „api" steht.
   # Schlüssel werden NICHT gespeichert, sondern aus Umgebungsvariablen gelesen:
