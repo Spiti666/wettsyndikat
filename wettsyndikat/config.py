@@ -1,0 +1,233 @@
+"""Laden und Speichern der Konfigurationsdateien in ``config/``.
+
+Prompts, Grenzwerte, Formel-Parameter und Selektoren liegen bewusst in
+YAML-Dateien und nicht im Code, damit der Nutzer sie ändern kann
+(Abschnitt 1.4 des Master-Prompts).
+"""
+from __future__ import annotations
+
+import copy
+import os
+import threading
+from pathlib import Path
+from typing import Any
+
+from ruamel.yaml import YAML
+
+PROJEKT = Path(__file__).resolve().parent.parent
+CONFIG_DIR = Path(os.environ.get("WETTSYNDIKAT_CONFIG", PROJEKT / "config"))
+DATEN_DIR = Path(os.environ.get("WETTSYNDIKAT_DATEN", PROJEKT / "daten"))
+SCREENSHOT_DIR = DATEN_DIR / "screenshots"
+DB_PFAD = DATEN_DIR / "wettsyndikat.sqlite"
+
+MODELLE = ("Claude", "GPT", "Gemini")
+
+# Felder, bei denen ein HÖHERER Wert lockerer (riskanter) ist.
+LOCKERER_WENN_HOEHER = {
+    "grenzen.standardeinsatz",
+    "grenzen.max_einsatz",
+    "grenzen.max_tageseinsatz",
+    "grenzen.tagesverlustlimit",
+    "grenzen.wochenverlustlimit",
+    "regeln.max_streuung",
+    "regeln.quote_max",
+    "regeln.max_pp_pro_grund",
+    "regeln.max_pp_vom_markt",
+    "regeln.toleranz_markt_pp",
+    "regeln.summen_toleranz",
+    "wettfenster.start_minuten_vor_anpfiff",
+}
+# Felder, bei denen ein NIEDRIGERER Wert lockerer ist.
+LOCKERER_WENN_NIEDRIGER = {
+    "regeln.min_edge",
+    "regeln.min_edge_kaltstart",
+    "regeln.quote_min",
+    "regeln.grund_aehnlichkeit",
+    "wettfenster.ende_minuten_vor_anpfiff",
+    "wettfenster.min_minuten_vor_anpfiff",
+    "wettsteuer",
+}
+
+# Felder, die über die Oberfläche geändert werden dürfen (mit Typ).
+EDITIERBAR: dict[str, type] = {
+    **{f: float for f in LOCKERER_WENN_HOEHER | LOCKERER_WENN_NIEDRIGER},
+    "probelauf": bool,
+    "konsens.gewichte.Claude": float,
+    "konsens.gewichte.GPT": float,
+    "konsens.gewichte.Gemini": float,
+    "adapter.Claude": str,
+    "adapter.GPT": str,
+    "adapter.Gemini": str,
+    "api_modelle.Claude": str,
+    "api_modelle.GPT": str,
+    "api_modelle.Gemini": str,
+    "api_modelle.websuche": bool,
+    "chrome.cdp_url": str,
+    **{f"ki.{m}.{f}": str for m in ("Claude", "GPT", "Gemini") for f in ("modell", "effort")},
+}
+
+
+def _yaml() -> YAML:
+    y = YAML()  # round-trip: Kommentare bleiben beim Speichern erhalten
+    y.preserve_quotes = True
+    y.width = 4096
+    y.allow_unicode = True
+    return y
+
+
+def _hole(d: Any, pfad: str) -> Any:
+    cur = d
+    for teil in pfad.split("."):
+        if not isinstance(cur, dict) or teil not in cur:
+            raise KeyError(pfad)
+        cur = cur[teil]
+    return cur
+
+
+def _setze(d: Any, pfad: str, wert: Any) -> None:
+    teile = pfad.split(".")
+    cur = d
+    for teil in teile[:-1]:
+        cur = cur.setdefault(teil, {})
+    cur[teile[-1]] = wert
+
+
+class Konfig:
+    """Hält alle Konfigurationsdateien im Speicher."""
+
+    def __init__(self, verzeichnis: Path | None = None):
+        self.verzeichnis = Path(verzeichnis or CONFIG_DIR)
+        self._lock = threading.RLock()
+        self.laden()
+
+    # -- Laden -------------------------------------------------------------
+    def _lade_datei(self, name: str) -> Any:
+        with open(self.verzeichnis / name, encoding="utf-8") as f:
+            return _yaml().load(f) or {}
+
+    def laden(self) -> None:
+        with self._lock:
+            self._einstellungen = self._lade_datei("einstellungen.yaml")
+            self.prompts = dict(self._lade_datei("prompts.yaml"))
+            self.selektoren = self._lade_datei("selektoren.yaml")
+            self.teams = self._lade_datei("teams.yaml")
+
+    # -- Zugriff -----------------------------------------------------------
+    def e(self, pfad: str, standard: Any = None) -> Any:
+        """Wert aus einstellungen.yaml, z. B. ``e("grenzen.max_einsatz")``."""
+        with self._lock:
+            try:
+                wert = _hole(self._einstellungen, pfad)
+            except KeyError:
+                return standard
+            return wert
+
+    def f(self, pfad: str) -> float:
+        return float(self.e(pfad))
+
+    def alle_einstellungen(self) -> dict:
+        with self._lock:
+            return _plain(self._einstellungen)
+
+    def prompt(self, name: str) -> str:
+        return str(self.prompts[name])
+
+    def sel(self, pfad: str, standard: Any = None) -> Any:
+        try:
+            return _plain(_hole(self.selektoren, pfad))
+        except KeyError:
+            return standard
+
+    def gewichte(self) -> dict[str, float]:
+        g = {m: float(self.e(f"konsens.gewichte.{m}", 1 / 3)) for m in MODELLE}
+        summe = sum(g.values()) or 1.0
+        return {m: w / summe for m, w in g.items()}
+
+    # -- Ändern ------------------------------------------------------------
+    def lockerungen(self, aenderungen: dict[str, Any]) -> list[dict]:
+        """Liefert alle Änderungen, die eine Grenze lockern (nach oben)."""
+        aus = []
+        for pfad, neu in aenderungen.items():
+            alt = self.e(pfad)
+            if pfad == "probelauf":
+                if bool(alt) and not bool(neu):
+                    aus.append({"feld": pfad, "alt": alt, "neu": neu})
+                continue
+            try:
+                a, n = float(alt), float(neu)
+            except (TypeError, ValueError):
+                continue
+            if pfad in LOCKERER_WENN_HOEHER and n > a + 1e-12:
+                aus.append({"feld": pfad, "alt": a, "neu": n})
+            elif pfad in LOCKERER_WENN_NIEDRIGER and n < a - 1e-12:
+                aus.append({"feld": pfad, "alt": a, "neu": n})
+        return aus
+
+    def pruefe_aenderungen(self, aenderungen: dict[str, Any]) -> dict[str, Any]:
+        """Typen umwandeln und Plausibilität prüfen. Wirft ValueError."""
+        sauber: dict[str, Any] = {}
+        for pfad, wert in aenderungen.items():
+            if pfad not in EDITIERBAR:
+                raise ValueError(f"Feld nicht änderbar: {pfad}")
+            typ = EDITIERBAR[pfad]
+            if typ is bool:
+                if isinstance(wert, str):
+                    wert = wert.strip().lower() in ("1", "true", "ja", "an", "on")
+                sauber[pfad] = bool(wert)
+            elif typ is float:
+                if isinstance(wert, str):
+                    wert = wert.replace(",", ".")
+                v = float(wert)
+                if v < 0:
+                    raise ValueError(f"{pfad}: negativer Wert nicht erlaubt")
+                sauber[pfad] = round(v, 6)
+            else:
+                v = str(wert).strip()
+                if pfad.startswith("adapter.") and v not in ("lokal", "browser", "api"):
+                    raise ValueError(f"{pfad}: nur 'lokal', 'browser' oder 'api'")
+                if pfad.endswith(".effort") and v not in ("low", "medium", "high", "xhigh", "max"):
+                    raise ValueError(f"{pfad}: nur low, medium, high, xhigh oder max")
+                if pfad.endswith(".modell") and not v:
+                    raise ValueError(f"{pfad}: Modellname fehlt")
+                sauber[pfad] = v
+        # Querprüfungen mit den Werten nach der Änderung
+        def nach(p):
+            return sauber.get(p, self.e(p))
+        if float(nach("grenzen.standardeinsatz")) > float(nach("grenzen.max_einsatz")):
+            raise ValueError("Standardeinsatz darf nicht über dem Maximaleinsatz liegen")
+        if float(nach("grenzen.max_einsatz")) > float(nach("grenzen.max_tageseinsatz")):
+            raise ValueError("Maximaleinsatz darf nicht über dem Tageseinsatz liegen")
+        if float(nach("regeln.quote_min")) >= float(nach("regeln.quote_max")):
+            raise ValueError("Quotenbereich: untere Grenze muss kleiner als obere sein")
+        if float(nach("wettfenster.ende_minuten_vor_anpfiff")) >= float(nach("wettfenster.start_minuten_vor_anpfiff")):
+            raise ValueError("Wettfenster: Start muss vor dem Ende liegen")
+        if any(p.startswith("konsens.gewichte.") for p in sauber):
+            summe = sum(float(nach(f"konsens.gewichte.{m}")) for m in MODELLE)
+            if abs(summe - 1.0) > 0.01:
+                raise ValueError("Die drei Gewichte müssen zusammen 1 ergeben")
+        return sauber
+
+    def speichern(self, aenderungen: dict[str, Any]) -> None:
+        with self._lock:
+            for pfad, wert in aenderungen.items():
+                _setze(self._einstellungen, pfad, wert)
+            tmp = self.verzeichnis / "einstellungen.yaml.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                _yaml().dump(self._einstellungen, f)
+            os.replace(tmp, self.verzeichnis / "einstellungen.yaml")
+
+    def kopie_mit(self, aenderungen: dict[str, Any]) -> "Konfig":
+        """Kopie im Speicher (für Tests)."""
+        k = copy.copy(self)
+        k._einstellungen = copy.deepcopy(self._einstellungen)
+        for pfad, wert in aenderungen.items():
+            _setze(k._einstellungen, pfad, wert)
+        return k
+
+
+def _plain(o: Any) -> Any:
+    if isinstance(o, dict):
+        return {str(k): _plain(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_plain(v) for v in o]
+    return o

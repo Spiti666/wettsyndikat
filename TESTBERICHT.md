@@ -1,0 +1,156 @@
+# Testbericht – Wettsyndikat v1.0
+
+**Datum:** 06.12.2026 · **Umgebung:** Windows 11, Python 3.12, Google Chrome (headless für die Tests) · **Ergebnis:** **91 von 91 automatischen Tests bestanden** (Laufzeit ca. 5 Minuten, `tests_starten.bat`).
+
+Die Abnahmetests 1–5 laufen automatisch. Abnahmetest 4 lief zusätzlich live gegen die echten Seiten FotMob, Oddsportal und Tipico, allerdings ohne Login. Zwei Punkte kann nur der Nutzer selbst abschließen, weil sie seine eingeloggten Konten brauchen: den Probelauf mit eingeloggtem Tipico-Konto (Teil von Test 4) und die erste echte Wette (Test 6). Sie sind unten als **offen** markiert.
+
+| Nr. | Abnahmetest (Abschnitt 9.3) | Status |
+|---|---|---|
+| 1 | Rechnung | ✅ bestanden |
+| 2 | Datenblock | ✅ bestanden |
+| 3 | Sperren | ✅ bestanden |
+| 4 | Probelauf | ✅ automatisch und live ohne Login bestanden · ⏳ mit eingeloggtem Konto durch den Nutzer offen |
+| 5 | NOT-AUS | ✅ bestanden |
+| 6 | Erste echte Wette (1 €, vom Nutzer begleitet) | ⏳ offen – nur durch den Nutzer möglich |
+
+---
+
+## 1 · Rechnung – ✅ bestanden
+
+Alle Beispiele aus dem Bauauftrag werden exakt nachgerechnet (`tests/test_1_rechnung.py`, 8 Tests):
+
+| Beispiel | Erwartet | Ergebnis der App |
+|---|---|---|
+| Marge, Quoten 2,10 / 3,40 / 3,60 | roh 47,6 / 29,4 / 27,8 %, Summe 104,8 % | 47,6 / 29,4 / 27,8 %, 104,8 % ✓ |
+| Faire Wahrscheinlichkeit | 45,4 / 28,1 / 26,5 % | 45,4 / 28,1 / 26,5 % ✓ |
+| Konsens (je 1/3, gewichtet) | gewichtetes Mittel | ✓ |
+| Edge 49 % × 2,15 − 1 | 5,4 % | 5,4 % ✓ |
+| Mindestquote 1,04 / 0,49 | 2,13 (immer aufrunden) | 2,13 ✓ |
+| CLV 2,20 / 2,05 − 1 | 7,3 % | 7,3 % ✓ |
+| Brier-Score, Gewichte ∝ 1/Brier | Summe 1 | ✓ |
+
+Beim Testen gefunden und behoben: Durch Gleitkomma-Rundung wurde 5,35 % zuerst als „5,3 %“ angezeigt. Die Anzeige rundet jetzt kaufmännisch korrekt.
+
+## 2 · Datenblock – ✅ bestanden
+
+`tests/test_2_datenblock.py` (12 Tests) und `tests/test_5_ablauf.py`:
+
+- Gültige Blöcke werden gelesen, auch im Codeblock, mit Text davor und mit Komma-Dezimalzahlen. Bei mehreren Blöcken zählt der letzte.
+- Diese absichtlich fehlerhaften Antworten werden erkannt: Summe ≠ 100 (Toleranz 0,5), Anpassung über 4 Prozentpunkte, Ausgang mehr als 8 Prozentpunkte vom fairen Markt, fehlende START/ENDE-Zeilen, kaputtes JSON, falsches Modell, falsche Runde und ungültige Werte für ausgang, eingepreist, sicherheit und tendenz.
+- **Nachfrage:** Bei einem ungültigen Block fragt die App genau einmal „Gib nur den Datenblock erneut aus, im vorgegebenen Format.“ Kommt dann ein gültiger Block, ist die Runde in Ordnung. Bleibt er ungültig, gilt die Runde als fehlgeschlagen, die Ampel zeigt Rot (A) „Modell fehlt“, und Runde 2 wird gar nicht erst gestartet.
+
+## 3 · Sperren – ✅ bestanden
+
+`tests/test_3_sperren.py` (9 Tests), zusätzlich über die Oberfläche und API (`test_10`) sowie bei der Ausführung (`test_7`):
+
+| Versuch | Ergebnis |
+|---|---|
+| Einsatz 2,01 € (Maximum 2,00 €) | verweigert ✓ (2,00 € erlaubt) |
+| Tageseinsatz würde 8,10 € bzw. 8,50 € erreichen (Maximum 8 €) | verweigert ✓ |
+| Zweimal dasselbe Spiel (nacheinander, in einer Bestätigung, im Wettzettel) | verweigert ✓ |
+| Spiel mit „unklarer“ Wette | gesperrt ✓ |
+| Tagesverlustlimit erreicht | verweigert ✓ |
+| Anpfiff in weniger als 5 Minuten | verweigert ✓ |
+| Unsinn (0 €, negativ, Bruchteile von Cent, Tipp „Heim“, Mindestquote 1,00) | verweigert ✓ |
+| Einsatz von 5 € direkt in die Datenbank geschrieben, dann ausgeführt | bei der Ausführung verweigert, Tipico wird gar nicht geöffnet ✓ |
+| Echte Wette, obwohl der Probelauf eingeschaltet ist | verweigert ✓ |
+
+## 4 · Probelauf – ✅ automatisch und live (ohne Login) bestanden · ⏳ eingeloggt offen
+
+**Automatisch** (`tests/test_9_spieltag_probelauf.py`): Ein kompletter Spieltag läuft durch die ganze App. Spieltag laden (2 Spiele) → Datenpaket → Runden 1–3 → Aufstellungen → Runde 4 → Ampel Grün → Wettzettel → Bestätigung mit Probelauf → Ausführung gegen eine nachgebaute Tipico-Seite im echten Chrome. Ergebnis: Beide Wettscheine wurden ausgefüllt und geprüft, **nichts wurde platziert**, die Screenshots liegen vor. Logbuch und CSV enthalten beide Spiele, der Tageseinsatz bleibt bei 0 €.
+
+Weitere Fälle gegen die nachgebaute Tipico-Seite (`tests/test_7_tipico.py`, 17 Tests):
+
+| Fall | Ergebnis |
+|---|---|
+| Probelauf | Wettschein ausgefüllt, kein Klick auf „Wette platzieren“, Wettschein geleert ✓ |
+| Echte Wette (nachgebaut) | platziert, Wett-ID gelesen, in „Meine Wetten“ gegengeprüft ✓ |
+| Tipp X | richtiger Knopf gewählt ✓ |
+| Quote unter der Mindestquote | nicht gesetzt, „Quote gefallen“ ✓ |
+| Quotenänderung beim Platzieren ≥ bzw. < Mindestquote | angenommen bzw. abgelehnt ✓ |
+| Captcha, Anweisungstext auf der Seite, unbekannter Dialog, Passwortfeld | sofort abgebrochen, Screenshot ✓ |
+| Nicht eingeloggt | „Bitte bei tipico.de neu einloggen“ ✓ |
+| Nur zweite Mannschaft (II) in der Liste, falsche Anstoßzeit | nicht gesetzt ✓ |
+| Wettsteuer auf dem Wettschein | Abbruch ✓ |
+
+**Live auf den echten Seiten (06.12.2026, nur lesend, ohne Login):**
+
+| Prüfung | Ergebnis |
+|---|---|
+| FotMob: Spieltag laden | 5 Spiele der 1. und 2. Bundesliga mit Anpfiff ✓ |
+| FotMob: Datenpaket | Tabelle, Form, xG/xGA, Heim/Auswärts, Verletzte, offizielle Aufstellung (`standard`) und Ergebnis eines beendeten Spiels ✓ |
+| Oddsportal: Spiel finden und Referenzquote lesen | Schalke – Dortmund: 5,00 / 4,20 / 1,62 ✓ (Pinnacle wird in der deutschen Ansicht nicht angezeigt; der nächste Anbieter der Liste wird genutzt und im Datenpaket genannt) |
+| Tipico: Liga-Seite → Spiel → Spielkopf (Teams, „17:30 heute“, Bundesliga) | ✓ |
+| Tipico: 1X2-Markt („Tipp“) | 3,30 / 4,10 / 1,97 ✓ |
+| Tipico: Wettschein anonym | genau 1 Auswahl, Einsatz von vorbelegten 5 € auf 1,50 € korrigiert, Kontrolle (Quote 1,97, möglicher Gewinn 2,96 €) ✓, danach geleert ✓ |
+| Tipico: Cookie-Hinweis | optionale Cookies abgelehnt (nur notwendige) ✓ |
+
+Diese Live-Prüfung hat sechs echte Unterschiede zur Annahme aufgedeckt. Alle sind behoben und in `config/selektoren.yaml` eingetragen: Der Markt heißt „Tipp“; der Wettschein hat `data-testid="betslip"`; das Einsatzfeld heißt `stake-per-way` und ist mit 5 € vorbelegt; der Leeren-Knopf ist ein Symbol mit Rückfrage „Alle entfernen“; Oddsportal-Spiele liegen unter `/h2h/…/#ID`; der Spielkopf steht in `<main>`.
+
+**Stand 06.12.2026:** Tipico-Login und Kontostand wurden im eingeloggten Chrome erfolgreich gelesen. **Davor, 15:00:** Der Wettsyndikat-Chrome läuft und ist mit der App verbunden (CDP ok, FotMob ok). Die Login-Erkennung meldet für Claude, ChatGPT, Gemini und Tipico korrekt „nicht eingeloggt“ (in den Tabs nachgesehen). **⏳ Offen, nach dem Einloggen im ersten Probelauf mit eingeloggtem Chrome zu prüfen** (ohne Login zeigt Tipico diese Elemente nicht an):
+1. Kontostand-Anzeige auf dem Start-Bildschirm (`tipico.kontostand`)
+2. Knopf „Wette platzieren“ (`tipico.platzieren_knopf`): sichtbar auf dem Screenshot „Wettschein vor dem Klick“?
+3. Link „Meine Wetten“ (`tipico.meine_wetten_link`)
+4. Chat-Seiten Claude, ChatGPT und Gemini: Einstellungen → Seiten-Diagnose → Eingabefeld und Modellname grün? Danach eine Analyse eines Spiels vollständig durchlaufen lassen.
+
+Ist ein Element nicht zu finden, bricht die App ab, statt etwas Falsches zu tun. Die Anpassung erklärt die Anleitung in Abschnitt 11.
+
+## 5 · NOT-AUS – ✅ bestanden
+
+| Fall | Ergebnis |
+|---|---|
+| Während einer laufenden Analyse (2 Spiele, 6 Modell-Anfragen) | beide Analysen sofort gestoppt, Status „abgebrochen“, Runden „abgebrochen“; solange NOT-AUS aktiv ist, startet nichts Neues; nach „Freigeben“ wieder möglich ✓ (`test_6`) |
+| Während des Ausfüllens des Wettscheins | Ausführung stoppt, **nichts gesetzt**, alle App-Tabs geschlossen ✓ (`test_7`) |
+| Laufende Wett-Aufgabe abbrechen | Aufgabe abgebrochen, Status „nicht platziert – NOT-AUS“, Tab geschlossen ✓ (`test_7`) |
+| Über die Oberfläche | Knopf auf jedem Bildschirm, rotes Band „NOT-AUS aktiv“, API antwortet mit „gesperrt“ ✓ (`test_10`) |
+
+## 6 · Erste echte Wette – ⏳ offen (nur durch den Nutzer)
+
+Eine einzige Wette mit 1 €, vom Nutzer begleitet. Ablauf: [README, Abschnitt 9](README.md#9-probelauf-ausschalten-und-erste-echte-wette). Vorher muss der Probelauf aus Test 4 an einem echten Spieltag mit eingeloggtem Konto fehlerfrei gelaufen sein.
+
+---
+
+## KI-Anbindung über lokale Logins (Umbau nach Taktwerk-Muster) – ✅
+
+Die Analysten laufen nicht mehr über die Chat-Webseiten, sondern über die lokale KI-Brücke (`bridge/`, Node.js): Claude über das Claude Agent SDK (Claude-Code-Login), ChatGPT über Codex (ChatGPT-Login), Gemini über die Antigravity-CLI (Google-Login). Es gibt keinen API-Schlüssel, keine Werkzeuge und keine Websuche, die Antworten sind schema-geprüftes JSON. Die Referenzordner (`D:\Python\overkill\apps\taktwerk`, `…\intraday`) wurden nur gelesen, nicht verändert.
+
+**Automatisch** (`tests/test_11_ki_bruecke.py`, 10 Tests, gegen eine nachgebaute Brücke mit demselben Protokoll): Status je Anbieter; Analyse wird zum gültigen Datenblock; Modell, Stufe, Zeitlimit und System-Prompt werden übergeben; Kritikrunde mit Verlauf der eigenen früheren Runden; Claude-Ersatzmodell; Nachfrage nutzt das Analyse-Schema; Fehler werden richtig eingeordnet (Zeitlimit, Kontingent, Login, Schema); NOT-AUS bricht den Auftrag ab und trennt die Verbindung, die Brücke merkt das sofort; nicht erreichbare Brücke.
+
+**Live am 06.12.2026, mit den Logins des Nutzers:**
+
+| Prüfung | Ergebnis |
+|---|---|
+| Brücke starten (verdeckte Konsole) | läuft auf 127.0.0.1:8767 ✓ |
+| Login-Status über die Brücke (ohne Fenster, ohne Tabs) | Claude ✓, ChatGPT ✓ („Logged in using ChatGPT“), Gemini ✓ |
+| `ping` an alle drei | Claude 3 s, ChatGPT 5 s, Gemini 10 s ✓ |
+| Echte Runde-1-Analyse Elversberg – Stuttgart (Datenpaket von FotMob/Oddsportal/Tipico) | alle drei **gültiger Datenblock** nach harter Prüfung ✓: Claude (claude-opus-5-5 · high, 17 s, Denktext live), ChatGPT (gpt-6.2-sol · medium, 14 s), Gemini (gemini-4-neon · medium, 40 s); alle drei beim fairen Markt, ohne Anpassung → „keine Wette“ |
+
+Wichtig: Gemini hatte im Browser-Modus die Analyse abgelehnt („Ich kann dabei nicht helfen“). Über die Antigravity-CLI liefert es gültige Analysen.
+
+## Live-Lauf im Browser-Modus mit eingeloggtem Chrome (vor dem Umbau)
+
+- Login-Erkennung, Tipico-Kontostand (eingeloggt gelesen) und Tipico-Quoten im Datenpaket funktionierten.
+- ChatGPT hatte seinen Seitenaufbau geändert (Antworten jetzt in `data-chatgpt-assistant-response`). Der Selektor ist angepasst, ein Fehlalarm „Nutzungslimit“ ist behoben.
+- Der Stopp-Knopf-Selektor war zu ungenau und ist jetzt auf exakte Namen verankert.
+- Gemini lehnte im Browser ab. Das war der Anlass für den Umbau auf lokale Logins.
+- Der Lauf wurde auf Wunsch des Nutzers per NOT-AUS gestoppt. Es wurde keine Wette gesetzt.
+
+## Weitere geprüfte Funktionen
+
+- **Analyse-Ablauf** (`test_5`, 8 Tests): vier Runden; jedes Modell bekommt nur die Antworten der anderen; Advocatus Diaboli nur für ein Modell, rotierend Claude → GPT → Gemini; ein Chat pro Spiel und Modell (Runde 1 neu, danach immer derselbe Chat); Kaltstart (Runden 1+4 und 2+3, Mindest-Edge 6 %); zu spät → Rot „Analyse unvollständig“; Nutzungslimit → Modell wird für Folgespiele nicht mehr angefragt; fehlende Referenzquote → Ampel höchstens Gelb.
+- **Ampel** (`test_4`, 13 Tests): jede Regel E, R, S, G, Q, A und L einzeln, Gelb bei fehlenden Aufstellungen, Rot (A) bei fehlendem Modell, Kaltstart, Regel G mit allen Varianten.
+- **Chat-Anbindung** (`test_8`, 6 Tests, nachgebaute Chat-Seite im echten Chrome): langer Prompt vollständig eingefügt, Fertig-Erkennung (Stopp-Knopf weg und Text 10 Sekunden stabil), komplette Antwort ausgelesen, Chat-Adresse gespeichert, Zeitlimit, Nutzungslimit, bestehenden Chat wieder aufnehmen, anonyme Seite mit „Anmelden“-Knopf gilt als nicht eingeloggt.
+- **Oberfläche und API** (`test_10`, 6 Tests): alle Bildschirme ohne JavaScript-Fehler; Bestätigungsknopf erst nach dem Haken aktiv; Lockerung von Grenzwerten nur mit Zusatzbestätigung; „Gegen die Empfehlung“-Warnung und Markierung „Übersteuert“; CSV-Export; Screenshots nicht über Pfadtricks abrufbar.
+- **Installation und Start:** `installieren.bat` und `python -m wettsyndikat` wurden echt ausgeführt. Der Server startet, und der Spieltag wird live von FotMob geladen.
+
+## Beim Testen gefundene und behobene Fehler
+
+1. Unsichtbarer Dialog blockierte alle Klicks: Die CSS-Regel `display:flex` überschrieb das `hidden`-Attribut.
+2. Zahlenspalten erschienen als blaue Blasen, weil die CSS-Klasse doppelt belegt war.
+3. Anzeige von 5,35 % als „5,3 %“ (Gleitkomma-Rundung).
+4. Oddsportal-Spieladresse war falsch konstruiert (404). Jetzt wird der echte Link genommen.
+5. Tipico-Markt wurde über die falsche Überschrift gefunden. Jetzt muss es genau ein 1/X/2-Tripel unter „Tipp“ bzw. „3-Weg“ geben, sonst bricht die App ab.
+6. Tipico-Wettschein, Einsatzfeld, Leeren-Rückfrage und „Meine Wetten“ an die echte Seite angepasst.
+7. xG-Werte im Datenpaket standen mit Dezimalpunkt statt Komma.
+8. Live im Nutzer-Chrome gefunden: ChatGPT und Gemini erlauben anonymes Chatten, deshalb galten sie trotz fehlendem Login als „eingeloggt“. Jetzt gilt ein sichtbarer „Anmelden“-Knopf als „nicht eingeloggt“. Die App analysiert also nie mit einem anonymen Modell.
+9. Rückmeldung des Nutzers: Die Login-Prüfung öffnete jedes Mal neue Tabs und störte so beim Einloggen. Jetzt sieht sie nur die vorhandenen Tabs an, ohne neuen Tab, ohne Navigation und ohne Fokuswechsel. Einen neuen Tab öffnet sie nur, wenn für eine Seite noch keiner offen ist.

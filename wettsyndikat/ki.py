@@ -1,0 +1,165 @@
+"""KI-Anbindung über die lokale Node-Brücke (Taktwerk-Muster).
+
+Claude (Claude Agent SDK, Claude-Code-Login), ChatGPT (Codex, ChatGPT-Login) und Gemini (Antigravity-CLI,
+Google-Login) laufen als reine Analysten ohne Werkzeuge und ohne API-Key. Python spricht per WebSocket mit der
+Brücke (nur 127.0.0.1), bekommt den Denktext live und am Ende schema-geprüftes JSON.
+
+Zeitlimits sind gestaffelt: Die Brücke bricht nach ``timeout_ms`` ab und meldet einen klaren Fehler, Python
+wartet etwas länger. Wird die Python-Aufgabe abgebrochen (NOT-AUS), schließt sich die Verbindung und die Brücke
+beendet den Kindprozess (codex/agy/Claude) sofort.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shutil
+import subprocess
+import uuid
+from typing import Callable
+
+from websockets.asyncio.client import connect
+
+from .config import DATEN_DIR, PROJEKT, Konfig
+
+log = logging.getLogger(__name__)
+
+BRIDGE_DIR = PROJEKT / "bridge"
+ANBIETER = {"Claude": "claude", "GPT": "chatgpt", "Gemini": "gemini"}
+LOGIN_NAME = {"claude": "Claude-Code-Login", "chatgpt": "ChatGPT-Login (Codex)", "gemini": "Google-Login (Antigravity-CLI)"}
+_API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
+             "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS")
+
+
+class KIFehler(Exception):
+    pass
+
+
+class Bruecke:
+    def __init__(self, cfg: Konfig):
+        self.cfg = cfg
+        self._proc: subprocess.Popen | None = None
+        self._lock = asyncio.Lock()
+        self.letzter_fehler: str | None = None
+
+    @property
+    def port(self) -> int:
+        return int(self.cfg.e("ki.bruecke_port", 8767))
+
+    @property
+    def url(self) -> str:
+        return f"ws://127.0.0.1:{self.port}"
+
+    async def laeuft(self) -> bool:
+        try:
+            async with connect(self.url, open_timeout=1.5, close_timeout=0.5):
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def starten(self) -> None:
+        async with self._lock:
+            if self._proc is not None and self._proc.poll() is None and await self.laeuft():
+                return
+            if await self.laeuft():          # läuft bereits (z. B. von einem früheren Start)
+                return
+            node = shutil.which("node")
+            if not node:
+                raise KIFehler("Node.js nicht gefunden – bitte Node.js installieren (siehe Anleitung)")
+            if not (BRIDGE_DIR / "node_modules").exists():
+                raise KIFehler("KI-Brücke nicht installiert – installieren.bat erneut ausführen")
+            env = {k: v for k, v in os.environ.items() if k.upper() not in _API_KEYS}
+            env["WETTSYNDIKAT_BRIDGE_PORT"] = str(self.port)
+            DATEN_DIR.mkdir(parents=True, exist_ok=True)
+            logdatei = open(DATEN_DIR / "bruecke.log", "a", encoding="utf-8")
+            extra: dict = {}
+            if os.name == "nt":
+                # Eigene, verdeckte Konsole: codex.exe/agy.exe erben sie und öffnen keine aufblitzenden Fenster.
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = 0                      # SW_HIDE
+                extra = {"creationflags": subprocess.CREATE_NEW_CONSOLE, "startupinfo": si}
+            self._proc = subprocess.Popen([node, "server.mjs"], cwd=BRIDGE_DIR, env=env, stdout=logdatei,
+                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **extra)
+            for _ in range(80):
+                if await self.laeuft():
+                    self.letzter_fehler = None
+                    log.info("KI-Brücke läuft auf %s", self.url)
+                    return
+                if self._proc.poll() is not None:
+                    break
+                await asyncio.sleep(0.25)
+            self.letzter_fehler = "KI-Brücke startet nicht – siehe daten/bruecke.log"
+            raise KIFehler(self.letzter_fehler)
+
+    def stoppen(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+
+    async def status(self) -> dict:
+        """Brücke + Login je Anbieter (keine Fenster, keine Tabs)."""
+        if not await self.laeuft():
+            try:
+                await self.starten()
+            except KIFehler as ex:
+                return {"laeuft": False, "fehler": str(ex), "anbieter": {}}
+        rid = uuid.uuid4().hex
+        try:
+            async with connect(self.url, open_timeout=3, close_timeout=0.5) as ws:
+                await ws.send(json.dumps({"id": rid, "op": "status"}))
+                antwort = json.loads(await asyncio.wait_for(ws.recv(), timeout=40))
+        except Exception as ex:  # noqa: BLE001
+            return {"laeuft": True, "fehler": f"Status nicht abrufbar: {ex}", "anbieter": {}}
+        return {"laeuft": True, "fehler": None, "anbieter": antwort.get("status") or {}}
+
+    def modell(self, modell: str) -> tuple[str, str, str | None]:
+        """(Modell-ID, Reasoning-Stufe, Ersatzmodell) für Claude/GPT/Gemini aus den Einstellungen."""
+        return (str(self.cfg.e(f"ki.{modell}.modell")), str(self.cfg.e(f"ki.{modell}.effort", "medium")),
+                self.cfg.e(f"ki.{modell}.ersatzmodell") or None)
+
+    async def auftrag(self, modell: str, task: str, system: str, prompt: str, *, timeout_s: float,
+                      on_think: Callable[[str], None] | None = None) -> dict:
+        """Ein Auftrag an Claude/GPT/Gemini. Liefert das schema-geprüfte JSON (dict)."""
+        await self.starten()
+        mdl, effort, ersatz = self.modell(modell)
+        rid = uuid.uuid4().hex
+        msg = {"id": rid, "provider": ANBIETER[modell], "task": task, "system": system, "prompt": prompt,
+               "model": mdl, "effort": effort, "timeout_ms": int(timeout_s * 1000)}
+        if ersatz and modell == "Claude":
+            msg["fallback_model"] = ersatz
+        try:
+            async with connect(self.url, open_timeout=5, max_size=20 * 2**20, close_timeout=1) as ws:
+                await ws.send(json.dumps(msg))
+                frist = asyncio.get_running_loop().time() + timeout_s + 40   # Python wartet länger als die Brücke
+                while True:
+                    rest = frist - asyncio.get_running_loop().time()
+                    if rest <= 0:
+                        raise asyncio.TimeoutError
+                    teil = json.loads(await asyncio.wait_for(ws.recv(), timeout=rest))
+                    if "thinking" in teil and "ok" not in teil:
+                        if on_think:
+                            on_think(teil["thinking"])
+                        continue
+                    break
+        except asyncio.TimeoutError as ex:
+            raise KIFehler(f"{modell} antwortet nicht rechtzeitig") from ex
+        except asyncio.CancelledError:
+            raise
+        except KIFehler:
+            raise
+        except Exception as ex:  # noqa: BLE001
+            raise KIFehler(f"KI-Brücke nicht erreichbar: {ex}") from ex
+        if not teil.get("ok"):
+            raise KIFehler(teil.get("error") or "unbekannter Fehler")
+        return teil["data"]
+
+
+_BRUECKEN: dict[int, Bruecke] = {}
+
+
+def bruecke(cfg: Konfig) -> Bruecke:
+    """Eine Brücke je Konfiguration (in der App genau eine)."""
+    if id(cfg) not in _BRUECKEN:
+        _BRUECKEN[id(cfg)] = Bruecke(cfg)
+    return _BRUECKEN[id(cfg)]

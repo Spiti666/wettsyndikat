@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node (KI-Brücke) – wird von installieren.bat installiert
+bridge/node_modules/
+node_modules/
+
+# Lokale Daten der App: Datenbank, Screenshots, Protokolle – bleiben auf dem Rechner
+daten/
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Temporäre Dateien
+config/*.tmp
+*.tmp
+Thumbs.db
+.DS_Store

@@ -1,0 +1,104 @@
+# ---------------------------------------------------------------------------
+# Wettsyndikat – Einstellungen (Grenzwerte, Formeln, Betrieb)
+# ---------------------------------------------------------------------------
+# Diese Datei kann in der App unter „Einstellungen" oder direkt hier geändert
+# werden. Änderungen an Grenzwerten nach oben (lockerer) verlangt die App
+# in der Oberfläche mit einer zusätzlichen Bestätigung.
+# Beträge in Euro, Prozentwerte als Dezimalzahl (0.04 = 4 %).
+# ---------------------------------------------------------------------------
+
+grenzen:
+  standardeinsatz: 1.00        # [STANDARDEINSATZ] Vorbelegung im Wettzettel
+  max_einsatz: 2.00            # [MAX_EINSATZ] höchster Einsatz pro Wette
+  max_tageseinsatz: 8.00       # [MAX_TAGESEINSATZ] höchste Summe aller Einsätze pro Tag
+  tagesverlustlimit: 6.00      # [TAGESVERLUSTLIMIT] danach keine Wette mehr an diesem Tag
+  wochenverlustlimit: 15.00    # [WOCHENVERLUSTLIMIT] danach Pause bis zum nächsten Montag
+
+regeln:
+  min_edge: 0.04               # [MIN_EDGE] Mindestvorsprung bei der Tipico-Quote
+  min_edge_kaltstart: 0.06     # [MIN_EDGE] beim Kaltstart
+  max_streuung: 8.0            # [MAX_STREUUNG] in Prozentpunkten
+  quote_min: 1.60              # [QUOTENBEREICH] untere Grenze
+  quote_max: 5.00              # [QUOTENBEREICH] obere Grenze
+  # Datenblock-Prüfung (Abschnitt 5.5)
+  max_pp_pro_grund: 4.0        # keine Anpassung über 4 Prozentpunkte
+  max_pp_vom_markt: 8.0        # kein Ausgang mehr als 8 Prozentpunkte vom fairen Markt
+  toleranz_markt_pp: 0.1       # Rundungstoleranz für die 8-Punkte-Regel
+  summen_toleranz: 0.5         # Summe 100 mit höchstens 0,5 Abweichung
+  # Regel G: Ähnlichkeit, ab der zwei Modelle „denselben Grund" nennen (0..1)
+  grund_aehnlichkeit: 0.34
+
+wettfenster:
+  start_minuten_vor_anpfiff: 60  # [WETTFENSTER] von 60 …
+  ende_minuten_vor_anpfiff: 5    # … bis 5 Minuten vor Anpfiff
+  min_minuten_vor_anpfiff: 5     # Abschnitt 7.2: Anpfiff muss mehr als 5 Minuten entfernt sein
+
+ablauf:
+  kaltstart_minuten: 90          # weniger als 90 Minuten bis Anpfiff = Kaltstart
+  aufstellung_pruefen_ab_min: 75 # ab 75 Minuten vor Anpfiff …
+  aufstellung_intervall_min: 3   # … alle 3 Minuten FotMob prüfen
+  max_parallele_spiele: 2        # höchstens zwei Spiele gleichzeitig (= sechs Tabs)
+  runden_timeout_sek: 360        # 6 Minuten pro Runde und Modell
+  antwort_stabil_sek: 10         # Antworttext 10 Sekunden unverändert = fertig
+  login_warten_max_min: 15       # so lange wartet die App, bis der Nutzer sich neu einloggt
+  ergebnis_pruefen_ab_min: 110   # nach Anpfiff: ab hier Ergebnis bei FotMob abfragen
+  ergebnis_intervall_min: 15
+  schlussquote_minuten_vor_anpfiff: 2  # Schlussquote der Referenz kurz vor Anpfiff sichern
+  seiten_pause_sek: 2.5          # Pause nach jedem Seitenwechsel bei Tipico (ruhiges Tempo)
+
+probelauf: true                  # [PROBELAUF] an: alles bis zum ausgefüllten Wettschein, kein Klick auf „Wette platzieren"
+
+# Wettsteuer: Laut Vergleichsseiten trägt Tipico die Steuer derzeit selbst (0).
+# Zieht Tipico sie doch ab, hier z. B. 0.053 eintragen – die App rechnet sie
+# dann aus dem Edge heraus. Erkennt die App am Wettschein einen Steuerabzug,
+# obwohl hier 0 steht, bricht sie die Wette ab.
+wettsteuer: 0.0
+
+konsens:
+  gewichte:                      # Gewichte der Modelle im Konsens (Summe 1)
+    Claude: 0.333333
+    GPT: 0.333333
+    Gemini: 0.333334
+  min_spiele_fuer_brier_gewichte: 50
+  vorschlag_hoechstens_alle_tage: 30
+
+adapter:                         # pro Modell: lokal (Standard), browser oder api
+  Claude: lokal
+  GPT: lokal
+  Gemini: lokal
+
+# KI über die lokale Brücke (Ordner bridge, Node.js): nur die lokalen Account-Logins, kein API-Key.
+#   Claude  -> Claude Agent SDK mit dem Claude-Code-Login
+#   GPT     -> Codex (`codex exec`) mit dem ChatGPT-Login
+#   Gemini  -> Antigravity-CLI (`agy`) mit dem Google-Login
+# Reasoning-Stufe (effort): low | medium | high | xhigh | max
+ki:
+  bruecke_port: 8767
+  Claude:
+    modell: claude-opus-5-5
+    effort: high
+    ersatzmodell: claude-sonnet-5-5   # letzter Versuch, wenn Claudes Sicherheitsfilter wiederholt stoppt
+  GPT:
+    modell: gpt-6.2-sol
+    effort: medium
+  Gemini:
+    modell: gemini-4-neon             # die CLI hängt die Stufe an: gemini-4-neon-medium
+    effort: medium
+
+api_modelle:                     # nur relevant, wenn ein Adapter auf „api" steht.
+  # Schlüssel werden NICHT gespeichert, sondern aus Umgebungsvariablen gelesen:
+  # ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY (siehe Anleitung)
+  Claude: claude-opus-5-5
+  GPT: gpt-5
+  Gemini: gemini-2.5-pro
+  websuche: true
+
+chrome:
+  cdp_url: http://127.0.0.1:9222
+
+server:
+  host: 127.0.0.1
+  port: 8765
+  browser_oeffnen: true
+
+zeitzone: Europe/Berlin

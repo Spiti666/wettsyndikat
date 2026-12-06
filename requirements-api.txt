@@ -1,0 +1,5 @@
+# Optional: nur nötig, wenn ein Modell in den Einstellungen auf „Offizielle API“ steht.
+# Installation:  .venv\Scripts\python -m pip install -r requirements-api.txt
+anthropic>=1.1
+openai>=2.0
+google-genai>=1.30

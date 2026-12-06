@@ -1,0 +1,630 @@
+"""Zentrale App: verbindet Datenbank, Chrome, Analyse, Zeitplan und Tipico."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import date
+
+import httpx
+
+from . import ampel, auswertung, zeit
+from . import rechnung as R
+from .adapter import AdapterFehler, erzeuge_adapter
+from . import ki
+from .adapter.lokal import DENKEN
+from .analyse import LAUFEND, Analyse
+from .browser import finder
+from .browser.chrome import ANLEITUNG, Chrome, ChromeNichtVerbunden
+from .config import DB_PFAD, MODELLE, Konfig
+from .daten.fotmob import UA, FotMob
+from .daten.oddsportal import Oddsportal
+from .db import DB, jetzt_utc
+from .notaus import NotAus
+from .sperren import SperreVerletzt, limit_status, pruefe_bestaetigung, pruefe_einsatz, pruefe_wette
+from .teams import TeamZuordnung
+from .tipico.ausfuehrung import TipicoAusfuehrung
+from .zeitplan import Zeitplan
+
+log = logging.getLogger(__name__)
+
+SEITEN = ("Claude", "ChatGPT", "Gemini", "Tipico", "FotMob")
+MODELL_SEITE = {"Claude": "Claude", "GPT": "ChatGPT", "Gemini": "Gemini"}
+
+
+class AppFehler(Exception):
+    def __init__(self, text: str, code: int = 400, daten: dict | None = None):
+        super().__init__(text)
+        self.text = text
+        self.code = code
+        self.daten = daten or {}
+
+
+class App:
+    def __init__(self, cfg: Konfig | None = None, db: DB | None = None):
+        self.cfg = cfg or Konfig()
+        self.db = db or DB(DB_PFAD)
+        self.notaus = NotAus()
+        self.chrome = Chrome(self.cfg, self.notaus)
+        self.teams = TeamZuordnung(self.cfg)
+        self.fotmob = FotMob(self.cfg, self.chrome)
+        self.oddsportal = Oddsportal(self.cfg, self.chrome, self.teams)
+        self.tipico = TipicoAusfuehrung(self.cfg, self.db, self.chrome, self.notaus, self.teams)
+        self.analyse = Analyse(self.cfg, self.db, self.chrome, self.notaus, self.fotmob, self.oddsportal, self.tipico,
+                               self.teams)
+        self.zeitplan = Zeitplan(self)
+        self.bruecke = ki.bruecke(self.cfg)
+        self.ki_status: dict = {"laeuft": False, "fehler": "noch nicht geprüft", "anbieter": {}}
+        self._laufende_wetten: set[int] = set()
+        self.login_status: dict[str, dict] = {s: {"ok": None, "grund": "noch nicht geprüft"} for s in SEITEN}
+        self.kontostand: float | None = None
+        self.status_zeit: str | None = None
+        self._status_lock = asyncio.Lock()
+
+    # -- Start / Wiederherstellung -----------------------------------------------------
+    async def start(self) -> None:
+        # 9.2: Absturz während einer Wette -> beim Neustart nie blind erneut setzen
+        for w in self.db.wetten_mit_status("laeuft"):
+            self.db.setze_wette(w["id"], status="unklar",
+                                grund="App wurde während der Ausführung beendet – zuerst „Meine Wetten“ prüfen, nie blind erneut setzen")
+            self.db.protokoll("start", f"Wette #{w['id']} nach Neustart auf „unklar“ gesetzt", stufe="warnung",
+                              spiel_id=w["spiel_id"], wette_id=w["id"])
+        for w in self.db.wetten_mit_status("bestaetigt"):
+            self.db.setze_wette(w["id"], status="rueckfrage", grund="App wurde neu gestartet – bitte erneut bestätigen")
+        for s in self.db.alle(f"SELECT id FROM spiele WHERE analyse_status IN ({','.join('?' * len(LAUFEND))})", LAUFEND):
+            self.db.setze_spiel(s["id"], analyse_status="abgebrochen", hinweis="App wurde neu gestartet – Analyse fortsetzen")
+        if self.db.zustand("probelauf_erststart_gesetzt") is None:
+            # [PROBELAUF] beim ersten Start an
+            if not self.cfg.e("probelauf"):
+                self.cfg.speichern({"probelauf": True})
+            self.db.setze_zustand("probelauf_erststart_gesetzt", True)
+        self.zeitplan.starten()
+        asyncio.create_task(self.chrome.verbinden())
+        if any(self.cfg.e(f"adapter.{m}") == "lokal" for m in MODELLE):
+            asyncio.create_task(self._bruecke_starten())
+
+    async def _bruecke_starten(self) -> None:
+        try:
+            await self.bruecke.starten()
+            self.ki_status = await self.bruecke.status()
+        except ki.KIFehler as ex:
+            self.ki_status = {"laeuft": False, "fehler": str(ex), "anbieter": {}}
+            self.db.protokoll("ki", f"KI-Brücke: {ex}", stufe="fehler")
+
+    async def stopp(self) -> None:
+        self.bruecke.stoppen()
+        await self.chrome.trennen()
+
+    # -- Status (Start-Bildschirm) --------------------------------------------------------
+    def status(self) -> dict:
+        st = limit_status(self.db, self.cfg)
+        unklar = self.db.wetten_mit_status("unklar")
+        return {
+            "zeit": jetzt_utc(),
+            "chrome": {"verbunden": self.chrome.verbunden, "fehler": self.chrome.letzter_fehler,
+                       "anleitung": None if self.chrome.verbunden else ANLEITUNG, "tabs": self.chrome.offene_tabs},
+            "login": self.login_status,
+            "login_hinweise": {**{MODELL_SEITE[m]: g for m, g in self.analyse.login_probleme.items()},
+                               **({"Tipico": self.tipico.wartet_auf_nutzer} if self.tipico.wartet_auf_nutzer else {})},
+            "modell_limits": self.analyse.limit_modelle,
+            "kontostand": self.kontostand,
+            "status_zeit": self.status_zeit,
+            "limits": {**st.als_dict(),
+                       "max_tageseinsatz": self.cfg.f("grenzen.max_tageseinsatz"),
+                       "tagesverlustlimit": self.cfg.f("grenzen.tagesverlustlimit"),
+                       "wochenverlustlimit": self.cfg.f("grenzen.wochenverlustlimit"),
+                       "tagesverlust_rest": round(max(0.0, self.cfg.f("grenzen.tagesverlustlimit") + min(0.0, st.tagesergebnis)), 2),
+                       "wochenverlust_rest": round(max(0.0, self.cfg.f("grenzen.wochenverlustlimit") + min(0.0, st.wochenergebnis)), 2)},
+            "probelauf": bool(self.cfg.e("probelauf")),
+            "notaus": {"aktiv": self.notaus.aktiv, "grund": self.notaus.grund},
+            "aufgaben": self.notaus.laufende_aufgaben,
+            "zeitplan": {"aktiv": self.zeitplan.aktiv, "letzter_takt": self.zeitplan.letzter_takt},
+            "erststart_hinweise": not bool(self.db.zustand("erststart_bestaetigt")),
+            "unklare_wetten": len(unklar),
+            "rueckfragen": len(self.db.wetten_mit_status("rueckfrage")),
+            "wettzettel": len(self.db.wetten_mit_status("entwurf")),
+            "laufende_wetten": len(self._laufende_wetten),
+            "spieltag": self.db.zustand("spieltag"),
+            "adapter": {m: self.cfg.e(f"adapter.{m}") for m in MODELLE},
+            "ki": self._ki_uebersicht(),
+        }
+
+    def _ki_uebersicht(self) -> dict:
+        """Anbieter, Login-Art, Modell, Stufe und Status je Analyst – für Start-Bildschirm und Einstellungen."""
+        aus = {"laeuft": self.ki_status.get("laeuft"), "fehler": self.ki_status.get("fehler"), "modelle": {}}
+        for m in MODELLE:
+            p = ki.ANBIETER[m]
+            st = (self.ki_status.get("anbieter") or {}).get(p) or {}
+            mdl, eff, _ = self.bruecke.modell(m)
+            aus["modelle"][m] = {"adapter": self.cfg.e(f"adapter.{m}"), "anbieter": p, "login": ki.LOGIN_NAME[p],
+                                 "modell": mdl, "effort": eff, "ok": st.get("ok"), "detail": st.get("detail")}
+        return aus
+
+    def denken(self, spiel_id: str) -> dict:
+        """Live-Denktext der Analysten für ein Spiel."""
+        import time as _t
+        return {m: {**DENKEN[(spiel_id, m)], "alter_s": round(_t.time() - DENKEN[(spiel_id, m)]["zeit"])}
+                for m in MODELLE if (spiel_id, m) in DENKEN}
+
+    async def login_pruefen(self) -> dict:
+        """Prüft je Seite, ob der Nutzer eingeloggt ist (öffnet nur neue, leere
+        Chat-Seiten – es wird nichts gesendet und kein Chat angelegt)."""
+        async with self._status_lock:
+            self.notaus.pruefen()
+            lokal = [m for m in MODELLE if self.cfg.e(f"adapter.{m}") == "lokal"]
+            if lokal:
+                # Lokale Logins über die KI-Brücke – öffnet keine Tabs und keine Fenster
+                self.ki_status = await self.bruecke.status()
+                for m in lokal:
+                    st = (self.ki_status.get("anbieter") or {}).get(ki.ANBIETER[m]) or {}
+                    if not self.ki_status.get("laeuft"):
+                        self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": self.ki_status.get("fehler") or "KI-Brücke läuft nicht"}
+                    else:
+                        self.login_status[MODELL_SEITE[m]] = {"ok": bool(st.get("ok")),
+                                                              "grund": f"{ki.LOGIN_NAME[ki.ANBIETER[m]]}: {st.get('detail') or ''}".strip(": ")}
+            if not await self.chrome.verbinden():
+                for m in MODELLE:
+                    if self.cfg.e(f"adapter.{m}") == "browser":
+                        self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": "Chrome nicht verbunden"}
+                self.login_status["Tipico"] = {"ok": False, "grund": "Chrome nicht verbunden"}
+            else:
+                async def modell(m: str):
+                    if self.cfg.e(f"adapter.{m}") == "lokal":
+                        return
+                    if self.cfg.e(f"adapter.{m}") == "api":
+                        ad = erzeuge_adapter(m, self.cfg, self.chrome, self.db, self.notaus)
+                        try:
+                            await ad.oeffnen("status")
+                            self.login_status[MODELL_SEITE[m]] = {"ok": True, "grund": f"API ({ad.modellname_ui})"}
+                        except AdapterFehler as af:
+                            self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": af.grund}
+                        return
+                    ad = erzeuge_adapter(m, self.cfg, self.chrome, self.db, self.notaus)
+                    tab = self.chrome.vorhandener_tab(self.cfg.sel(f"chat.{m}.seite", ""))
+                    if tab is not None:
+                        # vorhandenen Tab nur ansehen – kein neuer Tab, kein Fokuswechsel
+                        try:
+                            name = await ad.status_im_tab(tab)
+                            self.login_status[MODELL_SEITE[m]] = {"ok": True, "grund": name or "eingeloggt"}
+                            self.analyse.login_probleme.pop(m, None)
+                        except AdapterFehler as af:
+                            self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": af.grund}
+                        except Exception as ex:  # noqa: BLE001
+                            self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": f"{type(ex).__name__}"}
+                        return
+                    try:
+                        await ad.oeffnen("status")
+                        self.login_status[MODELL_SEITE[m]] = {"ok": True, "grund": ad.modellname_ui or "eingeloggt"}
+                        self.analyse.login_probleme.pop(m, None)
+                    except AdapterFehler as af:
+                        self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": af.grund}
+                    except Exception as ex:  # noqa: BLE001
+                        self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": f"{type(ex).__name__}"}
+                    finally:
+                        await ad.schliessen()
+
+                await asyncio.gather(*(modell(m) for m in MODELLE))
+                try:
+                    t = await self.tipico.status()
+                    self.kontostand = t.get("kontostand")
+                    self.login_status["Tipico"] = {"ok": bool(t.get("eingeloggt")),
+                                                   "grund": "eingeloggt" if t.get("eingeloggt") else (t.get("grund") or "Bitte bei tipico.de neu einloggen")}
+                    if t.get("eingeloggt"):
+                        self.tipico.wartet_auf_nutzer = None
+                except Exception as ex:  # noqa: BLE001
+                    self.login_status["Tipico"] = {"ok": False, "grund": f"{type(ex).__name__}: {str(ex)[:100]}"}
+            try:
+                async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=15, follow_redirects=True) as c:
+                    r = await c.get(self.cfg.sel("fotmob.basis_url"))
+                    self.login_status["FotMob"] = {"ok": r.status_code < 400, "grund": f"erreichbar (HTTP {r.status_code})"}
+            except Exception as ex:  # noqa: BLE001
+                self.login_status["FotMob"] = {"ok": False, "grund": f"nicht erreichbar ({type(ex).__name__})"}
+            self.status_zeit = jetzt_utc()
+            return self.login_status
+
+    # -- Spieltag ----------------------------------------------------------------------------------
+    async def spieltag_laden(self, datum: date) -> list[dict]:
+        self.notaus.pruefen()
+        await self.analyse.spieltag_laden(datum)
+        return self.spieltag(datum.isoformat())
+
+    def _fortschritt(self, spiel_id: str, kalt: bool) -> dict:
+        runden = self.db.runden_von(spiel_id)
+        reihen = ("1+4", "2+3", "4") if kalt else ("1", "2", "3", "4")
+        out = {}
+        for r in reihen:
+            st = {x["modell"]: x["status"] for x in runden if x["runde"] == r}
+            out[r] = {m: st.get(m) for m in MODELLE}
+        return out
+
+    def spieltag(self, datum: str | None = None) -> list[dict]:
+        datum = datum or self.db.zustand("spieltag") or zeit.heute_lokal().isoformat()
+        aus = []
+        start_fenster = self.cfg.f("wettfenster.start_minuten_vor_anpfiff")
+        for s in self.db.spiele_am(datum):
+            b = self.db.letzte_bewertung(s["id"])
+            if b is None and s["analyse_status"] != "neu":
+                try:
+                    ampel.bewerte(self.db, self.cfg, s["id"])
+                    b = self.db.letzte_bewertung(s["id"])
+                except Exception:  # noqa: BLE001
+                    b = None
+            d = b["daten"] if b else {}
+            bis = zeit.minuten_bis(s["anpfiff"])
+            aus.append({
+                **s,
+                "anpfiff_text": zeit.uhrzeit_text(s["anpfiff"]),
+                "minuten_bis_anpfiff": round(bis, 1),
+                "minuten_bis_fenster": round(bis - start_fenster, 1),
+                "laeuft": self.analyse.laeuft(s["id"]),
+                "fortschritt": self._fortschritt(s["id"], bool(s["kaltstart"])),
+                "konsens": d.get("konsens"),
+                "bester_tipp": d.get("bester_tipp"),
+                "bester_edge": d.get("bester_edge"),
+                "empfehlung": d.get("empfehlung"),
+                "ampel": b["ampel"] if b else ("gelb" if s["analyse_status"] != "neu" else None),
+                "code": b["code"] if b else None,
+                "grund": b["grund"] if b else ("Analyse noch nicht gestartet" if s["analyse_status"] == "neu" else None),
+            })
+        return aus
+
+    def auswahl_setzen(self, spiel_id: str, ausgewaehlt: bool) -> None:
+        self.db.setze_spiel(spiel_id, ausgewaehlt=1 if ausgewaehlt else 0)
+
+    def analyse_starten(self, spiel_ids: list[str] | None = None) -> list[str]:
+        self.notaus.pruefen()
+        if spiel_ids is None:
+            datum = self.db.zustand("spieltag") or zeit.heute_lokal().isoformat()
+            spiel_ids = [s["id"] for s in self.db.spiele_am(datum) if s["ausgewaehlt"]]
+        # nach Anpfiff sortiert: nähere Spiele zuerst
+        spiele = sorted((self.db.spiel(i) for i in spiel_ids), key=lambda s: s["anpfiff"])
+        return self.analyse.starte([s["id"] for s in spiele if s and zeit.minuten_bis(s["anpfiff"]) > 0])
+
+    def spiel_detail(self, spiel_id: str) -> dict:
+        s = self.db.spiel(spiel_id)
+        if s is None:
+            raise AppFehler("Spiel nicht gefunden", 404)
+        bew = ampel.bewerte(self.db, self.cfg, spiel_id) if s["analyse_status"] != "neu" else None
+        runden = self.db.runden_von(spiel_id)
+        chats = {c["modell"]: c for c in self.db.alle("SELECT * FROM chats WHERE spiel_id=?", (spiel_id,))}
+        pakete = self.db.alle("SELECT art, text, zeit FROM datenpakete WHERE spiel_id=? ORDER BY id", (spiel_id,))
+        quoten = self.db.alle("SELECT * FROM quoten WHERE spiel_id=? ORDER BY zeit DESC, id DESC LIMIT 40", (spiel_id,))
+        wetten = self.db.alle("SELECT * FROM wetten WHERE spiel_id=? ORDER BY id DESC", (spiel_id,))
+        prot = self.db.alle("SELECT * FROM protokoll WHERE spiel_id=? ORDER BY id DESC LIMIT 80", (spiel_id,))
+        return {"spiel": {**s, "anpfiff_text": zeit.uhrzeit_text(s["anpfiff"])}, "bewertung": bew, "runden": runden,
+                "chats": chats, "pakete": pakete, "quoten": quoten, "wetten": wetten, "protokoll": prot,
+                "laeuft": self.analyse.laeuft(spiel_id), "fortschritt": self._fortschritt(spiel_id, bool(s["kaltstart"])),
+                "regel_texte": ampel.REGEL_TEXT}
+
+    def quoten_manuell(self, spiel_id: str, art: str, q: dict) -> None:
+        if art not in ("referenz", "tipico"):
+            raise AppFehler("Art muss referenz oder tipico sein")
+        try:
+            quoten = {a: float(str(q[a]).replace(",", ".")) for a in R.AUSGAENGE}
+        except (KeyError, ValueError):
+            raise AppFehler("Bitte drei Quoten eingeben (z. B. 2,10)")
+        if any(v <= 1.0 for v in quoten.values()):
+            raise AppFehler("Quoten müssen größer als 1,00 sein")
+        summe = sum(1 / v for v in quoten.values())
+        if not 0.95 <= summe <= 1.3:
+            raise AppFehler(f"Quoten unplausibel (Summe der Kehrwerte {summe:.2f})")
+        self.db.speichere_quoten(spiel_id, art, quoten, anbieter="manuell" if art == "referenz" else "Tipico",
+                                 quelle="manuell eingetragen", anlass="manuell")
+        self.db.protokoll("analyse", f"{art.capitalize()}-Quote manuell eingetragen", spiel_id=spiel_id)
+        s = self.db.spiel(spiel_id)
+        if s["analyse_status"] == "warte_quote":
+            self.db.setze_spiel(spiel_id, analyse_status="neu", hinweis="Referenzquote manuell eingetragen")
+        ampel.bewerte(self.db, self.cfg, spiel_id)
+
+    async def quoten_neu_lesen(self, spiel_id: str) -> dict:
+        self.notaus.pruefen()
+        s = self.db.spiel(spiel_id)
+        await self.analyse.quoten_lesen(s, "update")
+        return ampel.bewerte(self.db, self.cfg, spiel_id)
+
+    # -- Wettzettel (3.4) --------------------------------------------------------------------------
+    def wettzettel(self) -> dict:
+        eintraege = []
+        for w in self.db.alle("SELECT * FROM wetten WHERE status='entwurf' ORDER BY id"):
+            s = self.db.spiel(w["spiel_id"])
+            b = self.db.letzte_bewertung(w["spiel_id"])
+            eintraege.append({**w, "spiel": {**s, "anpfiff_text": zeit.uhrzeit_text(s["anpfiff"])},
+                              "ampel": b["ampel"] if b else None, "grund": b["grund"] if b else None,
+                              "mindestquoten": (b["daten"].get("mindestquoten") if b else None),
+                              "tipico": (b["daten"].get("tipico") if b else None)})
+        st = limit_status(self.db, self.cfg)
+        return {"eintraege": eintraege, "limits": st.als_dict(),
+                "max_einsatz": self.cfg.f("grenzen.max_einsatz"),
+                "standardeinsatz": self.cfg.f("grenzen.standardeinsatz"),
+                "max_tageseinsatz": self.cfg.f("grenzen.max_tageseinsatz"),
+                "probelauf": bool(self.cfg.e("probelauf"))}
+
+    def wettzettel_hinzufuegen(self, spiel_id: str, tipp: str | None, uebersteuern: bool = False) -> dict:
+        s = self.db.spiel(spiel_id)
+        if s is None:
+            raise AppFehler("Spiel nicht gefunden", 404)
+        if self.db.eine("SELECT id FROM wetten WHERE spiel_id=? AND status='entwurf'", (spiel_id,)):
+            raise AppFehler("Dieses Spiel liegt schon auf dem Wettzettel (höchstens eine Wette pro Spiel)")
+        bew = ampel.bewerte(self.db, self.cfg, spiel_id) if s["analyse_status"] != "neu" else {"ampel": None}
+        if bew.get("ampel") != "gruen" and not uebersteuern:
+            raise AppFehler("Gegen die Empfehlung: Die Ampel ist nicht grün. Wirklich auf den Wettzettel legen?", 409,
+                            {"warnung": "gegen_empfehlung", "ampel": bew.get("ampel"), "grund": bew.get("grund")})
+        tipp = tipp or bew.get("empfehlung") or bew.get("bester_tipp") or "1"
+        mq_alle = bew.get("mindestquoten") or {}
+        mq = mq_alle.get(tipp)
+        if mq is None:
+            tq = (bew.get("tipico") or {}).get("quoten") or {}
+            mq = tq.get(tipp, 1.01)
+        einsatz = self.cfg.f("grenzen.standardeinsatz")
+        wid = self.db.ausfuehren(
+            "INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, mindestquote_empfohlen, zeitpunkt, uebersteuert,"
+            " status, probelauf, erstellt) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (spiel_id, tipp, einsatz, mq, mq_alle.get(tipp), "sofort", 1 if bew.get("ampel") != "gruen" else 0,
+             "entwurf", 1, jetzt_utc()),
+        )
+        self.db.protokoll("wettzettel", f"Auf den Wettzettel: {s['heim']} – {s['auswaerts']}, Tipp {tipp}"
+                          + (" (gegen die Empfehlung)" if bew.get("ampel") != "gruen" else ""), spiel_id=spiel_id, wette_id=wid)
+        return self.db.wette(wid)
+
+    def wettzettel_aendern(self, wette_id: int, felder: dict) -> dict:
+        w = self.db.wette(wette_id)
+        if w is None or w["status"] != "entwurf":
+            raise AppFehler("Nur Einträge auf dem Wettzettel lassen sich ändern")
+        neu = {}
+        if "tipp" in felder:
+            if felder["tipp"] not in R.AUSGAENGE:
+                raise AppFehler("Tipp muss 1, X oder 2 sein")
+            neu["tipp"] = felder["tipp"]
+            b = self.db.letzte_bewertung(w["spiel_id"])
+            mq = (b["daten"].get("mindestquoten") or {}).get(felder["tipp"]) if b else None
+            neu["mindestquote_empfohlen"] = mq
+            if mq and "mindestquote" not in felder:
+                neu["mindestquote"] = mq
+            if b and b["daten"].get("empfehlung") != felder["tipp"]:
+                neu["uebersteuert"] = 1
+            elif b and b["ampel"] == "gruen":
+                neu["uebersteuert"] = 0
+        if "einsatz" in felder:
+            try:
+                neu["einsatz"] = pruefe_einsatz(self.cfg, float(str(felder["einsatz"]).replace(",", ".")))
+            except SperreVerletzt as sp:
+                raise AppFehler(sp.grund)
+        if "mindestquote" in felder:
+            mq = float(str(felder["mindestquote"]).replace(",", "."))
+            if mq <= 1.0:
+                raise AppFehler("Mindestquote muss größer als 1,00 sein")
+            neu["mindestquote"] = round(mq, 2)
+        if "zeitpunkt" in felder:
+            if felder["zeitpunkt"] not in ("sofort", "fenster"):
+                raise AppFehler("Zeitpunkt: sofort oder fenster")
+            neu["zeitpunkt"] = felder["zeitpunkt"]
+        self.db.setze_wette(wette_id, **neu)
+        return self.db.wette(wette_id)
+
+    def wettzettel_entfernen(self, wette_id: int) -> None:
+        w = self.db.wette(wette_id)
+        if w and w["status"] == "entwurf":
+            self.db.ausfuehren("DELETE FROM wetten WHERE id=?", (wette_id,))
+
+    # -- Bestätigung (3.5) und Ausführung (3.6) ------------------------------------------------------
+    def bestaetigen(self, wette_ids: list[int], *, probelauf: bool, haken: bool) -> list[dict]:
+        self.notaus.pruefen()
+        if not haken:
+            raise AppFehler("Bitte den Haken „Ich bestätige diese Wetten“ setzen")
+        if not probelauf and self.cfg.e("probelauf"):
+            raise AppFehler("Der Probelauf ist in den Einstellungen eingeschaltet. Zum echten Setzen dort zuerst bewusst ausschalten.")
+        auswahl = []
+        for wid in wette_ids:
+            w = self.db.wette(int(wid))
+            if w is None or w["status"] != "entwurf":
+                raise AppFehler(f"Wette #{wid} ist nicht (mehr) auf dem Wettzettel")
+            auswahl.append(w)
+        try:
+            with self.db.transaktion():
+                pruefe_bestaetigung(self.db, self.cfg, auswahl, probelauf=probelauf)
+                for w in auswahl:
+                    status = "wartet_fenster" if w["zeitpunkt"] == "fenster" else "bestaetigt"
+                    self.db.con.execute(
+                        "UPDATE wetten SET status=?, probelauf=?, bestaetigt_um=? WHERE id=?",
+                        (status, 1 if probelauf else 0, jetzt_utc(), w["id"]),
+                    )
+        except SperreVerletzt as sp:
+            raise AppFehler(f"Gesperrt ({sp.code}): {sp.grund}", 409)
+        for w in auswahl:
+            self.db.protokoll("bestaetigung", f"Wette #{w['id']} bestätigt ({'Probelauf' if probelauf else 'ECHT'}, "
+                              f"{w['einsatz']:.2f} €, Tipp {w['tipp']}, Mindestquote {w['mindestquote']:.2f})",
+                              spiel_id=w["spiel_id"], wette_id=w["id"])
+        for w in auswahl:
+            if w["zeitpunkt"] != "fenster":
+                self.wette_starten(w["id"])
+        return [self.db.wette(w["id"]) for w in auswahl]
+
+    def wette_starten(self, wette_id: int) -> bool:
+        if wette_id in self._laufende_wetten or self.notaus.aktiv:
+            return False
+        self._laufende_wetten.add(wette_id)
+
+        async def lauf():
+            try:
+                await self.tipico.setze(wette_id)
+            finally:
+                self._laufende_wetten.discard(wette_id)
+                try:
+                    ampel.bewerte(self.db, self.cfg, self.db.wette(wette_id)["spiel_id"])
+                except Exception:  # noqa: BLE001
+                    pass
+
+        self.notaus.starte(lauf(), name=f"wette:{wette_id}")
+        return True
+
+    def ausfuehrung(self) -> dict:
+        wetten = self.db.alle("SELECT * FROM wetten WHERE status != 'entwurf' ORDER BY id DESC LIMIT 60")
+        for w in wetten:
+            s = self.db.spiel(w["spiel_id"])
+            w["spiel"] = {"heim": s["heim"], "auswaerts": s["auswaerts"], "liga": s["liga"],
+                          "anpfiff_text": zeit.uhrzeit_text(s["anpfiff"])}
+            w["laeuft_jetzt"] = w["id"] in self._laufende_wetten
+        prot = self.db.alle("SELECT * FROM protokoll WHERE bereich IN ('tipico','bestaetigung','zeitplan') "
+                            "ORDER BY id DESC LIMIT 120")
+        return {"wetten": wetten, "protokoll": prot, "wartet_auf_nutzer": self.tipico.wartet_auf_nutzer}
+
+    def rueckfrage(self, wette_id: int, aktion: str) -> dict:
+        w = self.db.wette(wette_id)
+        if w is None or w["status"] != "rueckfrage":
+            raise AppFehler("Keine offene Rückfrage")
+        if aktion == "verwerfen":
+            self.db.setze_wette(wette_id, status="nicht_platziert", grund="Vom Nutzer nach Rückfrage verworfen")
+            return self.db.wette(wette_id)
+        if aktion != "setzen":
+            raise AppFehler("Aktion: setzen oder verwerfen")
+        self.notaus.pruefen()
+        if not w["probelauf"] and self.cfg.e("probelauf"):
+            raise AppFehler("Probelauf ist eingeschaltet – echte Wette nicht möglich")
+        bew = ampel.bewerte(self.db, self.cfg, w["spiel_id"])
+        try:
+            pruefe_wette(self.db, self.cfg, spiel_id=w["spiel_id"], tipp=w["tipp"], einsatz=w["einsatz"],
+                         mindestquote=w["mindestquote"], probelauf=bool(w["probelauf"]), ausser_wette_id=wette_id)
+        except SperreVerletzt as sp:
+            raise AppFehler(f"Gesperrt ({sp.code}): {sp.grund}", 409)
+        ueber = 1 if bew.get("ampel") != "gruen" else w["uebersteuert"]
+        s = self.db.spiel(w["spiel_id"])
+        if w["zeitpunkt"] == "fenster" and s["analyse_status"] != "fertig":
+            self.db.setze_wette(wette_id, status="wartet_fenster", uebersteuert=ueber, grund=None)
+        else:
+            self.db.setze_wette(wette_id, status="bestaetigt", uebersteuert=ueber, grund=None)
+            self.wette_starten(wette_id)
+        self.db.protokoll("bestaetigung", f"Rückfrage zu Wette #{wette_id}: setzen" + (" (übersteuert)" if ueber else ""),
+                          spiel_id=w["spiel_id"], wette_id=wette_id)
+        return self.db.wette(wette_id)
+
+    async def unklar_pruefen(self, wette_id: int) -> dict:
+        self.notaus.pruefen()
+        return await self.tipico.pruefe_unklare(wette_id)
+
+    def unklar_aufloesen(self, wette_id: int, platziert: bool, wett_id: str | None, quote: float | None) -> dict:
+        w = self.db.wette(wette_id)
+        if w is None or w["status"] != "unklar":
+            raise AppFehler("Wette ist nicht unklar")
+        if platziert:
+            if not quote:
+                raise AppFehler("Bitte die erhaltene Quote aus „Meine Wetten“ eintragen")
+            self.db.setze_wette(wette_id, status="platziert", wett_id=wett_id or w["wett_id"], quote_erhalten=float(quote),
+                                zeit_platziert=w["zeit_platziert"] or w["bestaetigt_um"] or jetzt_utc(),
+                                grund="Vom Nutzer in „Meine Wetten“ bestätigt")
+            self.zeitplan.clv_berechnen(w["spiel_id"])
+        else:
+            self.db.setze_wette(wette_id, status="nicht_platziert", grund="Vom Nutzer geprüft: nicht in „Meine Wetten“")
+        return self.db.wette(wette_id)
+
+    # -- NOT-AUS ----------------------------------------------------------------------------------
+    async def not_aus(self) -> dict:
+        n = await self.notaus.ausloesen("vom Nutzer gedrückt")
+        for w in self.db.wetten_mit_status("bestaetigt", "wartet_fenster", "rueckfrage"):
+            self.db.setze_wette(w["id"], status="nicht_platziert", grund="NOT-AUS gedrückt")
+        for s in self.db.alle(f"SELECT id FROM spiele WHERE analyse_status IN ({','.join('?' * len(LAUFEND))})", LAUFEND):
+            self.db.setze_spiel(s["id"], analyse_status="abgebrochen", hinweis="durch NOT-AUS gestoppt")
+        self._laufende_wetten.clear()
+        self.db.protokoll("notaus", f"NOT-AUS ausgelöst: {n} Aufgaben gestoppt, alle App-Tabs geschlossen", stufe="fehler")
+        return {"gestoppt": n}
+
+    def freigeben(self) -> None:
+        self.notaus.freigeben()
+        self.zeitplan.starten()
+        self.db.protokoll("notaus", "NOT-AUS freigegeben – App arbeitet wieder")
+
+    # -- Einstellungen -------------------------------------------------------------------------------
+    def einstellungen(self) -> dict:
+        return {"werte": self.cfg.alle_einstellungen(), "gewichte_vorschlag": self.db.zustand("gewichte_vorschlag"),
+                "modell_limits": self.analyse.limit_modelle, "config_ordner": str(self.cfg.verzeichnis)}
+
+    def einstellungen_speichern(self, aenderungen: dict, bestaetigt: bool) -> dict:
+        try:
+            sauber = self.cfg.pruefe_aenderungen(aenderungen)
+        except ValueError as ex:
+            raise AppFehler(str(ex))
+        locker = self.cfg.lockerungen(sauber)
+        if locker and not bestaetigt:
+            raise AppFehler("Diese Änderungen lockern Grenzwerte und brauchen eine zusätzliche Bestätigung.", 409,
+                            {"lockerungen": locker})
+        self.cfg.speichern(sauber)
+        self.db.protokoll("einstellungen", "Einstellungen geändert: " + ", ".join(f"{k}={v}" for k, v in sauber.items())
+                          + (" (Lockerung bestätigt)" if locker else ""), stufe="warnung" if locker else "info")
+        return self.einstellungen()
+
+    def gewichte_uebernehmen(self) -> dict:
+        v = self.db.zustand("gewichte_vorschlag")
+        if not v or v.get("status") != "offen":
+            raise AppFehler("Kein offener Gewichte-Vorschlag")
+        g = v["gewichte"]
+        werte = {f"konsens.gewichte.{m}": round(float(g[m]), 6) for m in MODELLE}
+        rest = round(1.0 - sum(werte.values()), 6)
+        werte["konsens.gewichte.Gemini"] = round(werte["konsens.gewichte.Gemini"] + rest, 6)
+        self.cfg.speichern(werte)
+        v["status"] = "übernommen"
+        self.db.setze_zustand("gewichte_vorschlag", v)
+        self.db.protokoll("einstellungen", f"Gewichte übernommen: {werte}")
+        return self.einstellungen()
+
+    def modell_limit_zuruecksetzen(self, modell: str) -> None:
+        self.analyse.limit_modelle.pop(modell, None)
+        self.db.setze_zustand("limit_modelle", self.analyse.limit_modelle)
+
+    def erststart_bestaetigen(self) -> None:
+        self.db.setze_zustand("erststart_bestaetigt", jetzt_utc())
+
+    # -- Logbuch / Auswertung --------------------------------------------------------------------------
+    def logbuch(self, von: str | None, bis: str | None) -> list[dict]:
+        return auswertung.logbuch(self.db, von=von, bis=bis)
+
+    def csv(self, von: str | None, bis: str | None) -> str:
+        return auswertung.csv_export(auswertung.logbuch(self.db, von=von, bis=bis))
+
+    def auswertung(self, von: str | None, bis: str | None) -> dict:
+        auswertung.gewichte_vorschlagen(self.db, self.cfg)
+        return auswertung.auswertung(self.db, self.cfg, von=von, bis=bis)
+
+    def ergebnis_manuell(self, spiel_id: str, tore_heim: int, tore_auswaerts: int) -> None:
+        self.zeitplan.ergebnis_eintragen(spiel_id, int(tore_heim), int(tore_auswaerts))
+
+    def protokoll(self, nach_id: int = 0, limit: int = 200) -> list[dict]:
+        return self.db.alle("SELECT * FROM protokoll WHERE id > ? ORDER BY id DESC LIMIT ?", (nach_id, limit))
+
+    # -- Seiten-Diagnose (Selektoren testen, nur lesend) ---------------------------------------------------
+    async def diagnose(self) -> list[dict]:
+        self.notaus.pruefen()
+        bericht: list[dict] = []
+        try:
+            heute = zeit.heute_lokal()
+            spiele = await self.fotmob.spieltag(heute)
+            bericht.append({"seite": "FotMob", "test": "Spielplan heute", "ok": True, "info": f"{len(spiele)} Spiele"})
+        except Exception as ex:  # noqa: BLE001
+            bericht.append({"seite": "FotMob", "test": "Spielplan", "ok": False, "info": str(ex)[:150]})
+        if not await self.chrome.verbinden():
+            bericht.append({"seite": "Chrome", "test": "Verbindung", "ok": False, "info": self.chrome.letzter_fehler})
+            return bericht
+        bericht.append({"seite": "Chrome", "test": "Verbindung", "ok": True, "info": "verbunden"})
+        for m in MODELLE:
+            if self.cfg.e(f"adapter.{m}") != "browser":
+                continue
+            sel = self.cfg.sel(f"chat.{m}")
+            page = await self.chrome.neue_seite()
+            try:
+                await page.goto(sel["neuer_chat_url"], wait_until="domcontentloaded", timeout=45000)
+                await asyncio.sleep(3)
+                for teil in ("eingabe", "senden", "stopp", "antwort", "modellname"):
+                    el = await finder.finde(page, sel.get(teil), timeout=4 if teil == "eingabe" else 1)
+                    info = (await finder.text_von(el))[:60] if el is not None else "nicht sichtbar"
+                    erwartet_sichtbar = teil in ("eingabe", "modellname")
+                    bericht.append({"seite": MODELL_SEITE[m], "test": teil, "ok": (el is not None) if erwartet_sichtbar else None,
+                                    "info": info if el is not None else ("nicht sichtbar (normal, solange keine Antwort läuft)"
+                                                                         if not erwartet_sichtbar else "NICHT GEFUNDEN")})
+            except Exception as ex:  # noqa: BLE001
+                bericht.append({"seite": MODELL_SEITE[m], "test": "laden", "ok": False, "info": str(ex)[:150]})
+            finally:
+                await self.chrome.schliessen(page)
+        try:
+            t = await self.tipico.status()
+            bericht.append({"seite": "Tipico", "test": "Login / Kontostand", "ok": bool(t.get("eingeloggt")),
+                            "info": f"Kontostand {t.get('kontostand')}" if t.get("eingeloggt") else (t.get("grund") or "nicht eingeloggt")})
+        except Exception as ex:  # noqa: BLE001
+            bericht.append({"seite": "Tipico", "test": "Login", "ok": False, "info": str(ex)[:150]})
+        return bericht

@@ -1,0 +1,495 @@
+"""Bausteine für tipico.de – Spielsuche, Wettmarkt, Wettschein, „Meine Wetten",
+Kontostand. Andere Bereiche berührt die Automatisierung nicht (Abschnitt 7.1).
+
+Jede Aktion auf tipico.de wird mit Uhrzeit protokolliert (Abschnitt 9.1).
+Vor jedem Schritt: NOT-AUS prüfen, Adresse prüfen (nur erlaubte Bereiche),
+Seite prüfen (Captcha, Login, Anweisungstexte, unbekannte Dialoge).
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+from datetime import timedelta
+from urllib.parse import urlparse
+
+from playwright.async_api import Page
+
+from .. import zeit
+from ..browser import finder
+from ..browser.chrome import screenshot
+from ..browser.sicherheit import SeitenProblem, pruefe_seite
+from ..config import Konfig
+from ..db import DB
+from ..notaus import NotAus
+from ..teams import TeamZuordnung
+
+TIPP_TEXT = {"1": "Heimsieg", "X": "Unentschieden", "2": "Auswärtssieg"}
+_QUOTE = re.compile(r"(?<![\d,.])(\d{1,3},\d{2})(?![\d])")
+_BETRAG = re.compile(r"(\d{1,3}(?:\.\d{3})*,\d{2})")
+
+# Markiert die drei Quoten-Knöpfe des 1X2-Markts mit data-ws-tipp="1|X|2".
+# Gesucht werden Knopf-Tripel mit den Beschriftungen 1, X, 2 (plus Quote). Ein
+# Tripel zählt nur, wenn in seinem eigenen Bereich (ohne weitere Tripel) eine
+# passende Markt-Überschrift steht (z. B. „Tipp“, „3-Weg“). Genau EIN Treffer
+# ist erlaubt – sonst Abbruch (z. B. Handicap- oder Halbzeit-Märkte).
+_JS_MARKT = r"""
+(titel) => {
+  document.querySelectorAll('[data-ws-tipp]').forEach(e => e.removeAttribute('data-ws-tipp'));
+  const muster = titel.map(t => new RegExp(t, 'i'));
+  const quote = /\d{1,3},\d{2}/;
+  const zeilen = b => (b.innerText || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const knoepfe = Array.from(document.querySelectorAll('button, [role=button]')).filter(b => {
+    const z = zeilen(b);
+    return z.length >= 2 && ['1', 'X', '2'].includes(z[0].toUpperCase()) && quote.test(z[z.length - 1]);
+  });
+  const tripel = [];
+  for (let i = 0; i + 2 < knoepfe.length; i++) {
+    const l = [0, 1, 2].map(k => zeilen(knoepfe[i + k])[0].toUpperCase());
+    if (l[0] === '1' && l[1] === 'X' && l[2] === '2') tripel.push(knoepfe.slice(i, i + 3));
+  }
+  const kandidaten = [];
+  for (const t of tripel) {
+    let c = t[0].parentElement;
+    while (c && !(c.contains(t[1]) && c.contains(t[2]))) c = c.parentElement;
+    for (let i = 0; i < 6 && c; i++, c = c.parentElement) {
+      if (tripel.some(x => x !== t && c.contains(x[0]))) break;
+      const kopf = Array.from(c.querySelectorAll('*')).find(e => {
+        if (e.children.length > 2 || t.some(b => b.contains(e) || e.contains(b))) return false;
+        const s = (e.innerText || e.textContent || '').trim();
+        return s.length > 0 && s.length < 40 && muster.some(m => m.test(s));
+      });
+      if (kopf) { kandidaten.push({t, titel: (kopf.innerText || kopf.textContent).trim()}); break; }
+    }
+  }
+  if (kandidaten.length !== 1) {
+    return kandidaten.length ? {fehler: 'mehrdeutig', titel: kandidaten.map(k => k.titel)} : null;
+  }
+  const k = kandidaten[0];
+  k.t.forEach((b, i) => b.setAttribute('data-ws-tipp', ['1', 'X', '2'][i]));
+  return {titel: k.titel, knoepfe: k.t.map(b => (b.innerText || '').trim()), tripel: tripel.length};
+}
+"""
+
+_JS_LINKS = r"""
+() => Array.from(document.querySelectorAll('a[href]')).slice(0, 3000).map(a => {
+  let box = a; let text = (a.innerText || '').trim();
+  for (let i = 0; i < 4 && box.parentElement && text.length < 12; i++) { box = box.parentElement; text = (box.innerText || '').trim(); }
+  return {href: a.href, text: text.slice(0, 400)};
+})
+"""
+
+
+class Abbruch(Exception):
+    """Die Wette wird nicht gesetzt – mit Grund für den Nutzer."""
+
+    def __init__(self, grund: str, art: str = "abbruch"):
+        super().__init__(grund)
+        self.grund = grund
+        self.art = art
+
+
+def quote_aus_text(text: str) -> float | None:
+    funde = _QUOTE.findall(text or "")
+    return float(funde[-1].replace(",", ".")) if funde else None
+
+
+def euro(text: str) -> float:
+    return float(text.replace(".", "").replace(",", "."))
+
+
+def euro_text(betrag: float) -> str:
+    return f"{betrag:.2f}".replace(".", ",")
+
+
+class TipicoSeite:
+    def __init__(self, page: Page, cfg: Konfig, db: DB, notaus: NotAus, teams: TeamZuordnung,
+                 *, spiel_id: str | None = None, wette_id: int | None = None):
+        self.page = page
+        self.cfg = cfg
+        self.db = db
+        self.notaus = notaus
+        self.teams = teams
+        self.spiel_id = spiel_id
+        self.wette_id = wette_id
+        self.sel = cfg.sel("tipico") or {}
+        self.schritte: list[dict] = []
+
+    # -- Protokoll -------------------------------------------------------------
+    def log(self, text: str, stufe: str = "info", bild: str | None = None) -> None:
+        self.db.protokoll("tipico", text, stufe=stufe, spiel_id=self.spiel_id, wette_id=self.wette_id, screenshot=bild)
+        self.schritte.append({"zeit": zeit.iso(zeit.jetzt()), "text": text, "stufe": stufe, "screenshot": bild})
+
+    async def bild(self, name: str) -> str | None:
+        return await screenshot(self.page, f"tipico_{name}")
+
+    # -- Prüfungen -------------------------------------------------------------
+    def pruefe_adresse(self) -> None:
+        url = self.page.url or ""
+        host = urlparse(url).hostname or ""
+        erlaubt = self.sel.get("erlaubte_hosts", [])
+        if not any(host == h or host.endswith("." + h) for h in erlaubt):
+            raise SeitenProblem("verboten", f"Unerwartete Adresse außerhalb von tipico.de: {host}")
+        pfad = (urlparse(url).path + "?" + (urlparse(url).query or "")).lower()
+        for teil in self.sel.get("verbotene_url_teile", []):
+            if teil.lower() in pfad:
+                raise SeitenProblem("verboten", f"Bereich „{teil}“ darf die App nicht berühren ({url})")
+
+    async def pruefe(self, *, erlaubte_dialoge: list[str] = ()) -> str:
+        """NOT-AUS, Adresse, Sicherheit, unbekannte Dialoge. Liefert den Seitentext."""
+        self.notaus.pruefen()
+        self.pruefe_adresse()
+        text = await finder.seitentext(self.page)
+        await pruefe_seite(self.page, self.cfg, passwort_ist_login=True, anweisungen_pruefen=True, text=text)
+        dialoge = await finder.alle_sichtbaren(self.page, [{"rolle": "alertdialog"}, {"rolle": "dialog"}])
+        for d in dialoge:
+            dt = await finder.text_von(d)
+            if finder.treffer(dt, ["re:wettschein", "re:cookie", "re:datenschutz", *erlaubte_dialoge]):
+                continue
+            raise SeitenProblem("dialog", f"Unbekannter Dialog: „{dt[:120]}“")
+        return text
+
+    async def gehe_zu(self, url: str) -> str:
+        self.notaus.pruefen()
+        self.log(f"Öffne {url}")
+        await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        # bewusst ruhiges Tempo: Seite fertig rendern lassen
+        await asyncio.sleep(float(self.cfg.e("ablauf.seiten_pause_sek", 2.5)))
+        await self.cookies_nur_notwendige()
+        return await self.pruefe()
+
+    async def cookies_nur_notwendige(self) -> None:
+        """Cookie-Hinweis: nur das Nötigste – optionale Cookies ablehnen."""
+        knopf = await finder.finde(self.page, self.sel.get("cookie_nur_notwendige"), timeout=1.5)
+        if knopf is None:
+            optionen = await finder.finde(self.page, self.sel.get("cookie_optionen"), timeout=0.5)
+            if optionen is None:
+                return
+            await optionen.click(timeout=5000)
+            await asyncio.sleep(1.0)
+            knopf = await finder.finde(self.page, self.sel.get("cookie_nur_notwendige"), timeout=3)
+        if knopf is not None:
+            self.log("Cookie-Hinweis: optionale Cookies abgelehnt (nur notwendige)")
+            await knopf.click(timeout=5000)
+            await asyncio.sleep(1.0)
+
+    # -- Login / Kontostand ------------------------------------------------------
+    async def eingeloggt(self) -> bool:
+        login = await finder.finde(self.page, self.sel.get("login_knopf"), timeout=2)
+        if login is not None:
+            return False
+        konto = await finder.finde(self.page, self.sel.get("kontostand"), timeout=4)
+        return konto is not None
+
+    async def kontostand(self) -> float | None:
+        konto = await finder.finde(self.page, self.sel.get("kontostand"), timeout=4)
+        text = await finder.text_von(konto)
+        m = _BETRAG.search(text or "")
+        return euro(m.group(1)) if m else None
+
+    # -- Spiel finden (Abschnitt 7.2 Schritt 3) ----------------------------------
+    async def finde_spiel(self, spiel: dict, *, tagesteams: list[str] = ()) -> None:
+        liga_url = self.sel.get("liga_urls", {}).get(spiel["liga"])
+        if not liga_url:
+            raise Abbruch(f"Keine Tipico-Adresse für {spiel['liga']} konfiguriert")
+        await self.gehe_zu(liga_url)
+        heim, gast = spiel["heim"], spiel["auswaerts"]
+        links = []
+        for _ in range(10):
+            links = await self.page.evaluate(_JS_LINKS)
+            passend = [l for l in links if self.teams.paarung_im_text(heim, gast, l["text"])
+                       and "tipico" in (urlparse(l["href"]).hostname or "")]
+            if passend:
+                break
+            await asyncio.sleep(1.0)
+        else:
+            passend = []
+        ziele = sorted({l["href"].split("#")[0] for l in passend})
+        if not ziele:
+            raise Abbruch(f"Spiel {heim} – {gast} bei Tipico nicht gefunden")
+        if len(ziele) > 1:
+            # z. B. Spiel-Link und Statistik-Link: nur eindeutige Event-Links zulassen
+            ereignis = [z for z in ziele if re.search(r"/(event|spiel|match)", z)]
+            ziele = ereignis or ziele
+        if len(ziele) != 1:
+            raise Abbruch(f"Spiel bei Tipico nicht eindeutig ({len(ziele)} Treffer) – im Zweifel abgebrochen")
+        await self.gehe_zu(ziele[0])
+        kopf = await self.page.evaluate("() => (document.querySelector('main') || document.body).innerText")
+        self.pruefe_spielseite(spiel, kopf, tagesteams=tagesteams)
+        self.log(f"Spiel gefunden und geprüft: {heim} – {gast}")
+
+    def pruefe_spielseite(self, spiel: dict, text: str, *, tagesteams: list[str] = ()) -> None:
+        heim, gast = spiel["heim"], spiel["auswaerts"]
+        kopf = text[:1500]
+        if not self.teams.paarung_im_text(heim, gast, kopf):
+            raise Abbruch("Teams auf der Spielseite nicht eindeutig (Heim/Auswärts) – abgebrochen")
+        anpfiff = zeit.lokal(zeit.parse(spiel["anpfiff"]))
+        if anpfiff.strftime("%H:%M") not in kopf:
+            raise Abbruch(f"Anstoßzeit {anpfiff:%H:%M} auf der Tipico-Seite nicht gefunden – abgebrochen")
+        heute = zeit.heute_lokal()
+        datum_ok = (
+            anpfiff.strftime("%d.%m.") in kopf
+            or (anpfiff.date() == heute and re.search(r"\bheute\b", kopf, re.I))
+            or (anpfiff.date() == heute + timedelta(days=1) and re.search(r"\bmorgen\b", kopf, re.I))
+        )
+        if not datum_ok:
+            raise Abbruch(f"Datum {anpfiff:%d.%m.} auf der Tipico-Seite nicht gefunden – abgebrochen")
+        liga_text = "2. Bundesliga" if spiel["liga"].startswith("2") else "Bundesliga"
+        if liga_text.lower() not in text.lower():
+            raise Abbruch(f"Liga „{spiel['liga']}“ auf der Tipico-Seite nicht gefunden – abgebrochen")
+
+    # -- Markt (Schritt 4) -------------------------------------------------------
+    async def lese_markt(self) -> dict[str, float]:
+        await self.pruefe()
+        titel = [t[3:] if str(t).startswith("re:") else re.escape(str(t)) for t in self.sel.get("markt_titel", [])]
+        info = None
+        for _ in range(10):
+            info = await self.page.evaluate(_JS_MARKT, titel)
+            if info:
+                break
+            await asyncio.sleep(1.0)
+        if not info:
+            raise Abbruch("3-Weg-Markt (reguläre Spielzeit) nicht gefunden")
+        if info.get("fehler"):
+            raise Abbruch(f"3-Weg-Markt nicht eindeutig ({', '.join(info['titel'])}) – abgebrochen")
+        quoten = {}
+        for tipp, text in zip(("1", "X", "2"), info["knoepfe"]):
+            q = quote_aus_text(text)
+            if q is None:
+                raise Abbruch("Quote im 3-Weg-Markt nicht lesbar")
+            beschriftung = text.split("\n")[0].strip().upper()
+            if beschriftung in ("1", "X", "2") and beschriftung != tipp:
+                raise Abbruch("Reihenfolge der 3-Weg-Quoten unklar – abgebrochen")
+            quoten[tipp] = q
+        summe = sum(1 / q for q in quoten.values())
+        if not 0.98 <= summe <= 1.25:
+            raise Abbruch(f"3-Weg-Quoten unplausibel (Summe {summe:.2f}) – falscher Markt? Abgebrochen")
+        self.log(f"3-Weg-Quoten ({info['titel']}): 1 = {quoten['1']:.2f}, X = {quoten['X']:.2f}, 2 = {quoten['2']:.2f}")
+        return quoten
+
+    # -- Wettschein (Schritte 6–9) ---------------------------------------------------
+    async def wettschein(self):
+        return await finder.finde(self.page, self.sel.get("wettschein"), timeout=5)
+
+    async def wettschein_aufklappen(self) -> bool:
+        """Mobile Ansicht: Wettschein über den Knopf „Wettschein“ öffnen. True, wenn geklickt."""
+        knopf = await finder.finde(self.page, self.sel.get("wettschein_oeffnen"), timeout=2)
+        if knopf is None:
+            return False
+        self.log("Wettschein aufklappen (mobile Ansicht)")
+        await knopf.click(timeout=5000)
+        await asyncio.sleep(1.5)
+        return True
+
+    async def wettschein_text(self) -> str:
+        return await finder.text_von(await self.wettschein())
+
+    async def wettschein_leeren(self) -> None:
+        self.notaus.pruefen()
+        for _ in range(5):
+            knopf = await finder.finde(self.page, self.sel.get("wettschein_leeren"), timeout=1.5)
+            if knopf is None:
+                einzeln = await finder.finde(self.page, self.sel.get("auswahl_entfernen"), timeout=1)
+                if einzeln is None:
+                    break
+                knopf = einzeln
+            self.log("Wettschein: alte Auswahl entfernen")
+            await knopf.click(timeout=5000)
+            await asyncio.sleep(1.0)
+            bestaet = await finder.finde(self.page, self.sel.get("wettschein_leeren_bestaetigen"), timeout=2)
+            if bestaet is not None:
+                await bestaet.click(timeout=3000)
+                await asyncio.sleep(0.8)
+
+    async def anzahl_auswahlen(self) -> int:
+        eintraege = await finder.alle_sichtbaren(self.page, self.sel.get("auswahl_eintrag"))
+        if eintraege:
+            return len(eintraege)
+        return len(await finder.alle_sichtbaren(self.page, self.sel.get("auswahl_entfernen")))
+
+    async def klicke_tipp(self, tipp: str) -> None:
+        await self.pruefe()
+        knopf = self.page.locator(f"[data-ws-tipp='{tipp}']").first
+        if await knopf.count() == 0:
+            await self.lese_markt()
+            knopf = self.page.locator(f"[data-ws-tipp='{tipp}']").first
+        self.log(f"Auswahl: {TIPP_TEXT[tipp]} ({tipp})")
+        await knopf.click(timeout=8000)
+        await asyncio.sleep(1.5)
+
+    async def einzelwette(self) -> None:
+        tab = await finder.finde(self.page, self.sel.get("einzelwette"), timeout=2)
+        if tab is not None:
+            self.log("Wettschein: Einzelwette")
+            await tab.click(timeout=5000)
+            await asyncio.sleep(0.5)
+
+    async def einsatz_eintragen(self, einsatz: float) -> None:
+        self.notaus.pruefen()
+        schein = await self.wettschein()
+        feld = await finder.finde(schein or self.page, self.sel.get("einsatz_feld"), timeout=6)
+        if feld is None:
+            feld = await finder.finde(self.page, self.sel.get("einsatz_feld"), timeout=2)
+        if feld is None and await self.wettschein_aufklappen():
+            feld = await finder.finde(self.page, self.sel.get("einsatz_feld"), timeout=5)
+        if feld is None:
+            raise Abbruch("Einsatzfeld auf dem Wettschein nicht gefunden")
+        self.log(f"Einsatz eintragen: {euro_text(einsatz)} €")
+        await feld.click(timeout=5000)
+        await feld.fill("", timeout=5000)
+        await feld.type(euro_text(einsatz), delay=60)
+        await asyncio.sleep(1.2)
+        wert = (await feld.input_value()).replace(".", ",").strip()
+        if wert not in (euro_text(einsatz), euro_text(einsatz).rstrip("0").rstrip(","), f"{einsatz:g}".replace(".", ",")):
+            raise Abbruch(f"Einsatz im Feld ist „{wert}“ statt {euro_text(einsatz)} – abgebrochen")
+
+    async def alle_quotenaenderungen_aus(self) -> None:
+        """„Alle Quotenänderungen akzeptieren" darf nie eingeschaltet sein."""
+        for el in await finder.alle_sichtbaren(self.page, self.sel.get("alle_quotenaenderungen")):
+            try:
+                if await el.is_checked():
+                    raise Abbruch("„Alle Quotenänderungen akzeptieren“ ist eingeschaltet – bitte in Tipico ausschalten")
+            except Abbruch:
+                raise
+            except Exception:  # noqa: BLE001
+                aria = await el.get_attribute("aria-checked")
+                if aria == "true":
+                    raise Abbruch("„Alle Quotenänderungen akzeptieren“ ist eingeschaltet – bitte in Tipico ausschalten")
+
+    async def kontrolle(self, *, spiel: dict, tipp: str, einsatz: float, mindestquote: float, quote_markt: float,
+                        wettsteuer: float, tagesteams: list[str] = ()) -> float:
+        """Schritt 7: Wettschein mit der Auswahl vergleichen. Liefert die Quote
+        auf dem Wettschein. Jede Abweichung -> Abbruch."""
+        text = await self.wettschein_text()
+        if not text:
+            raise Abbruch("Wettschein nicht gefunden")
+        if not (self.teams.kommt_vor(spiel["heim"], text) and self.teams.kommt_vor(spiel["auswaerts"], text)):
+            raise Abbruch("Spiel auf dem Wettschein stimmt nicht mit der Auswahl überein")
+        andere = [t for t in tagesteams if t not in (spiel["heim"], spiel["auswaerts"]) and self.teams.kommt_vor(t, text)]
+        if andere:
+            raise Abbruch(f"Weitere Auswahl auf dem Wettschein ({andere[0]}) – nur eine Einzelwette erlaubt")
+        n = await self.anzahl_auswahlen()
+        if n > 1:
+            raise Abbruch(f"{n} Auswahlen auf dem Wettschein – nur eine Einzelwette erlaubt")
+        if finder.treffer(text, ["re:\\bkombi(wette)?\\b.*\\b\\d+ auswahlen", "re:systemwette"]):
+            raise Abbruch("Kombi- oder Systemwette auf dem Wettschein – abgebrochen")
+        quoten_im_schein = [float(x.replace(",", ".")) for x in _QUOTE.findall(text)]
+        q_schein = quote_markt if quote_markt in quoten_im_schein else None
+        if q_schein is None:
+            frisch = await self.lese_markt()
+            if frisch[tipp] in quoten_im_schein:
+                q_schein = frisch[tipp]
+        if q_schein is None:
+            raise Abbruch("Quote auf dem Wettschein nicht eindeutig – abgebrochen")
+        if q_schein < mindestquote - 1e-9:
+            raise Abbruch("Quote gefallen")
+        # Tipico zeigt eine „Gebühr“ (live: durchgestrichen 0,19 € -> 0,00 €). Maßgeblich ist der letzte Betrag.
+        gm = re.search(r"gebühr(.{0,80}?)(gesamteinsatz|möglicher gewinn|einsatz)", text, re.I | re.S)
+        if gm:
+            betraege = [euro(b) for b in _BETRAG.findall(gm.group(1))]
+            if betraege and betraege[-1] > 0.0 and not wettsteuer:
+                raise Abbruch(f"Tipico verlangt eine Gebühr von {betraege[-1]:.2f} € – Wettsteuer in den Einstellungen prüfen")
+            if betraege:
+                self.log(f"Gebühr laut Wettschein: {betraege[-1]:.2f} €")
+        steuer_text = finder.treffer(text, self.sel.get("steuer_texte", []))
+        if steuer_text and not wettsteuer:
+            raise Abbruch("Wettsteuer auf dem Wettschein erkannt – bitte in den Einstellungen „wettsteuer“ prüfen")
+        m = re.search(r"(möglicher gewinn|gewinn|auszahlung)[^\d]{0,40}(\d{1,3}(?:\.\d{3})*,\d{2})", text, re.I)
+        if m:
+            gewinn = euro(m.group(2))
+            erwartet = einsatz * q_schein * (1 - wettsteuer)
+            if abs(gewinn - erwartet) > 0.03 + 0.005 * erwartet:
+                if not wettsteuer and gewinn < erwartet * 0.97:
+                    raise Abbruch("Möglicher Gewinn niedriger als erwartet – vermutlich Wettsteuer. Abgebrochen")
+                raise Abbruch(f"Möglicher Gewinn {gewinn:.2f} € passt nicht zu {erwartet:.2f} € – abgebrochen")
+        else:
+            raise Abbruch("Möglicher Gewinn auf dem Wettschein nicht lesbar – abgebrochen")
+        self.log(f"Kontrolle ok: {spiel['heim']} – {spiel['auswaerts']}, {TIPP_TEXT[tipp]}, Quote {q_schein:.2f}, "
+                 f"Einsatz {euro_text(einsatz)} €, möglicher Gewinn {m.group(2)} €")
+        return q_schein
+
+    async def platzieren(self, mindestquote: float) -> None:
+        """Schritt 9: Klick auf „Wette platzieren". Quotenänderungen werden nur
+        angenommen, wenn die neue Quote mindestens die Mindestquote ist."""
+        await self.alle_quotenaenderungen_aus()
+        await self.pruefe()
+        knopf = await finder.finde(self.page, self.sel.get("platzieren_knopf"), timeout=5)
+        if knopf is None:
+            raise Abbruch("Knopf „Wette platzieren“ nicht gefunden")
+        self.notaus.pruefen()  # allerletzte Prüfung vor dem Klick
+        self.log("Klick auf „Wette platzieren“", "warnung")
+        await knopf.click(timeout=8000)
+
+    async def quotenaenderung(self, mindestquote: float, tipp: str, alte_quote: float) -> bool | None:
+        """Prüft nach dem Klick auf eine Quotenänderung.
+        True = angenommen, False = nicht angenommen (Quote zu niedrig oder
+        unklar), None = keine Änderung gemeldet."""
+        text = await self.wettschein_text() or await finder.seitentext(self.page)
+        if not finder.treffer(text, self.sel.get("quotenaenderung_texte", [])):
+            return None
+        neue_quote = None
+        try:
+            knopf_tipp = self.page.locator(f"[data-ws-tipp='{tipp}']").first
+            if await knopf_tipp.count():
+                neue_quote = quote_aus_text(await knopf_tipp.inner_text(timeout=3000))
+        except Exception:  # noqa: BLE001
+            neue_quote = None
+        if neue_quote is None or neue_quote == alte_quote:
+            andere = sorted({float(x.replace(",", ".")) for x in _QUOTE.findall(text)} - {alte_quote})
+            plausibel = [q for q in andere if 1.01 < q < 50]
+            neue_quote = plausibel[0] if len(plausibel) == 1 else None
+        if neue_quote is None:
+            self.log("Quotenänderung gemeldet, neue Quote nicht eindeutig – nicht angenommen", "warnung")
+            return False
+        knopf = await finder.finde(self.page, self.sel.get("quotenaenderung_annehmen"), timeout=2)
+        if neue_quote >= mindestquote - 1e-9 and knopf is not None:
+            self.log(f"Quotenänderung auf {neue_quote:.2f} – mindestens Mindestquote {mindestquote:.2f}, angenommen", "warnung")
+            self.notaus.pruefen()
+            await knopf.click(timeout=5000)
+            self.angenommene_quote = neue_quote
+            return True
+        self.log(f"Quotenänderung auf {neue_quote:.2f} unter Mindestquote {mindestquote:.2f} – nicht angenommen", "warnung")
+        return False
+
+    async def bestaetigung_abwarten(self, timeout: float = 30) -> dict:
+        """Schritt 10: Bestätigung mit Wett-ID abwarten."""
+        ende = asyncio.get_event_loop().time() + timeout
+        id_muster = re.compile(self.sel.get("wett_id_regex", r"ID\s*[:#]?\s*([A-Z0-9-]{6,})"), re.I)
+        while asyncio.get_event_loop().time() < ende:
+            text = await finder.seitentext(self.page)
+            if finder.treffer(text, self.sel.get("bestaetigung_texte", [])):
+                m = id_muster.search(text)
+                return {"bestaetigt": True, "wett_id": m.group(1) if m else None, "text": text[:2000]}
+            fehler = finder.treffer((await self.wettschein_text()) or "", self.sel.get("fehler_texte", []))
+            if fehler:
+                return {"bestaetigt": False, "fehler": fehler, "text": text[:2000]}
+            await asyncio.sleep(1.0)
+        return {"bestaetigt": False, "fehler": "keine Bestätigung erkannt"}
+
+    async def in_meine_wetten(self, spiel: dict, wett_id: str | None = None) -> bool:
+        """„Meine Wetten“ öffnen (über den sichtbaren Link, sonst die Adresse aus
+        der Konfiguration) und nachsehen, ob die Wette dort steht."""
+        self.notaus.pruefen()
+        link = await finder.finde(self.page, self.sel.get("meine_wetten_link"), timeout=3)
+        if link is None and self.sel.get("start_url"):
+            await self.gehe_zu(self.sel["start_url"])
+            link = await finder.finde(self.page, self.sel.get("meine_wetten_link"), timeout=3)
+        if link is not None:
+            self.log("Öffne „Meine Wetten“")
+            await link.click(timeout=8000)
+            await asyncio.sleep(float(self.cfg.e("ablauf.seiten_pause_sek", 2.5)) + 1.0)
+            await self.pruefe()
+        else:
+            url = self.sel.get("meine_wetten_url")
+            if not url:
+                return False
+            self.log(f"Öffne {url}")
+            antwort = await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            if antwort is not None and antwort.status >= 400:
+                self.log("„Meine Wetten“ nicht erreichbar – bitte selbst prüfen", "warnung")
+                return False
+            await asyncio.sleep(float(self.cfg.e("ablauf.seiten_pause_sek", 2.5)) + 1.0)
+            await self.pruefe()
+        text = await finder.seitentext(self.page)
+        if wett_id and wett_id in text:
+            return True
+        return self.teams.kommt_vor(spiel["heim"], text) and self.teams.kommt_vor(spiel["auswaerts"], text)

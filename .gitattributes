@@ -1,0 +1,5 @@
+# Textdateien mit LF im Repository, Batch-Dateien behalten Windows-Zeilenenden (sonst bricht cmd.exe ab)
+* text=auto
+*.bat text eol=crlf
+*.pdf binary
+*.png binary

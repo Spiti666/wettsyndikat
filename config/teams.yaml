@@ -1,0 +1,65 @@
+# ---------------------------------------------------------------------------
+# Wettsyndikat – Teamnamen-Zuordnung
+# ---------------------------------------------------------------------------
+# FotMob, Oddsportal und Tipico schreiben Vereine unterschiedlich
+# („Bayern München", „Bayern Munich", „FC Bayern München"). Hier steht pro
+# Verein ein Schlüssel und alle bekannten Schreibweisen. Groß-/Kleinschreibung,
+# Umlaute, Punkte und Kürzel wie FC/SV/VfL spielen beim Vergleich keine Rolle.
+#
+# Zweite Mannschaften (II, U23, U21, U19, Amateure) gelten NIE als dasselbe
+# Team – bei Zweifel bricht die App ab (Abschnitt 7.2 Schritt 3).
+# Fehlt ein Verein (Aufsteiger), einfach einen Eintrag ergänzen.
+# ---------------------------------------------------------------------------
+
+zweitmannschaft_muster: ["re:\\bII\\b", "re:\\bU ?2[0-3]\\b", "re:\\bU ?1[5-9]\\b", "re:amateur", "re:\\(a\\)", "re:reserve", "re:\\b2\\.? ?mannschaft", "re:\\bB$"]
+
+vereine:
+  bayern: ["Bayern München", "FC Bayern München", "FC Bayern", "Bayern Munich", "Bayern"]
+  leverkusen: ["Bayer Leverkusen", "Bayer 04 Leverkusen", "Leverkusen", "Bayer 04"]
+  freiburg: ["Freiburg", "SC Freiburg"]
+  dortmund: ["Borussia Dortmund", "Dortmund", "BV Borussia 09 Dortmund", "BVB"]
+  leipzig: ["RB Leipzig", "RasenBallsport Leipzig", "Leipzig"]
+  bremen: ["Werder Bremen", "SV Werder Bremen", "Bremen"]
+  frankfurt: ["Eintracht Frankfurt", "Frankfurt", "E. Frankfurt"]
+  augsburg: ["Augsburg", "FC Augsburg"]
+  mainz: ["Mainz 05", "1. FSV Mainz 05", "Mainz", "FSV Mainz"]
+  hsv: ["Hamburger SV", "HSV", "Hamburg"]
+  stuttgart: ["VfB Stuttgart", "Stuttgart"]
+  koeln: ["1. FC Köln", "FC Köln", "Köln", "FC Koln", "Cologne", "1. FC Koeln"]
+  paderborn: ["Paderborn", "SC Paderborn 07", "SC Paderborn"]
+  hoffenheim: ["Hoffenheim", "TSG Hoffenheim", "TSG 1899 Hoffenheim", "1899 Hoffenheim"]
+  elversberg: ["Elversberg", "SV Elversberg", "SV 07 Elversberg"]
+  schalke: ["Schalke 04", "FC Schalke 04", "Schalke"]
+  union: ["Union Berlin", "1. FC Union Berlin", "FC Union Berlin", "Union"]
+  gladbach: ["Borussia Mönchengladbach", "M'gladbach", "Mönchengladbach", "B. Monchengladbach", "Borussia M'gladbach", "Bor. Mönchengladbach", "Gladbach", "Borussia Monchengladbach"]
+  hertha: ["Hertha BSC", "Hertha Berlin", "Hertha"]
+  magdeburg: ["Magdeburg", "1. FC Magdeburg"]
+  kaiserslautern: ["Kaiserslautern", "1. FC Kaiserslautern", "FC Kaiserslautern"]
+  nuernberg: ["1. FC Nürnberg", "Nürnberg", "Nurnberg", "FC Nürnberg", "1. FC Nuernberg"]
+  wolfsburg: ["Wolfsburg", "VfL Wolfsburg"]
+  bochum: ["Bochum", "VfL Bochum", "VfL Bochum 1848"]
+  bielefeld: ["Arminia Bielefeld", "DSC Arminia Bielefeld", "Bielefeld"]
+  heidenheim: ["FC Heidenheim", "1. FC Heidenheim", "1. FC Heidenheim 1846", "Heidenheim"]
+  hannover: ["Hannover 96", "Hannover"]
+  dresden: ["Dynamo Dresden", "SG Dynamo Dresden", "Dresden"]
+  braunschweig: ["Eintracht Braunschweig", "Braunschweig", "BTSV Eintracht Braunschweig"]
+  stpauli: ["St. Pauli", "FC St. Pauli", "Sankt Pauli"]
+  kiel: ["Holstein Kiel", "Kiel", "KSV Holstein Kiel"]
+  cottbus: ["Energie Cottbus", "FC Energie Cottbus", "Cottbus"]
+  fuerth: ["Greuther Fürth", "SpVgg Greuther Fürth", "Greuther Furth", "Fürth"]
+  osnabrueck: ["VfL Osnabrück", "Osnabrück", "VfL Osnabruck", "Osnabruck"]
+  darmstadt: ["Darmstadt", "SV Darmstadt 98", "Darmstadt 98"]
+  karlsruhe: ["Karlsruher SC", "Karlsruhe", "KSC"]
+  # weitere mögliche Auf- und Absteiger
+  duesseldorf: ["Fortuna Düsseldorf", "Düsseldorf", "Dusseldorf", "Fortuna Dusseldorf"]
+  muenster: ["Preußen Münster", "SC Preußen Münster", "Preussen Munster", "Münster"]
+  ulm: ["SSV Ulm 1846", "Ulm", "SSV Ulm"]
+  regensburg: ["Jahn Regensburg", "SSV Jahn Regensburg", "Regensburg"]
+  rostock: ["Hansa Rostock", "FC Hansa Rostock", "Rostock"]
+  muenchen1860: ["1860 München", "TSV 1860 München", "1860 Munich", "TSV 1860"]
+  wiesbaden: ["Wehen Wiesbaden", "SV Wehen Wiesbaden", "Wiesbaden"]
+  verl: ["SC Verl", "Verl"]
+  aue: ["Erzgebirge Aue", "FC Erzgebirge Aue", "Aue"]
+  saarbruecken: ["1. FC Saarbrücken", "Saarbrücken", "Saarbrucken"]
+  essen: ["Rot-Weiss Essen", "RW Essen", "Essen"]
+  sandhausen: ["SV Sandhausen", "Sandhausen"]

@@ -1,0 +1,346 @@
+"""Konsens, Edge, Streuung und Ampel (Abschnitt 6) – vollständig im Code.
+
+Regeln (Reihenfolge = Reihenfolge der Codes bei „erste verletzte Regel"):
+  E  Edge bei der aktuellen Tipico-Quote mindestens MIN_EDGE
+  R  Alle drei Modelle sehen den Ausgang über der fairen Marktwahrscheinlichkeit
+  S  Streuung für diesen Ausgang höchstens MAX_STREUUNG
+  G  Mindestens ein belegter Grund, als „nein" oder „teilweise" eingepreist
+     markiert, von mindestens zwei Modellen genannt oder in Runde 2 nicht
+     widerlegt
+  Q  Tipico-Quote im QUOTENBEREICH
+  A  Analyse vollständig: alle Runden, alle drei Modelle, offizielle
+     Aufstellungen berücksichtigt
+  L  Kein Limit erreicht, höchstens eine Wette pro Spiel
+
+Umsetzung von Regel G im Code: Ein Grund zählt, wenn er im Datenblock der
+letzten Runde steht (für den Ausgang, mit positiven Prozentpunkten, Quelle
+angegeben, eingepreist „nein"/„teilweise") und entweder ein zweites Modell
+einen ähnlichen Grund für denselben Ausgang nennt, oder derselbe Grund schon
+in Runde 1 stand und die Kritik-Runde überstanden hat (nach den Regeln von
+Runde 3 fliegen widerlegte Fakten samt Anpassung raus).
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from typing import Any, Mapping
+
+from . import rechnung as R
+from .config import MODELLE, Konfig
+from .db import AKTIVE_STATUS, DB
+from .sperren import limit_status
+
+REGEL_CODES = ("E", "R", "S", "G", "Q", "A", "L")
+REGEL_TEXT = {
+    "E": "Edge bei der aktuellen Tipico-Quote mindestens MIN_EDGE",
+    "R": "Alle drei Modelle über der fairen Marktwahrscheinlichkeit",
+    "S": "Streuung höchstens MAX_STREUUNG",
+    "G": "Mindestens ein belegter, nicht eingepreister Grund (2 Modelle oder nicht widerlegt)",
+    "Q": "Tipico-Quote im Quotenbereich",
+    "A": "Analyse vollständig inkl. offizieller Aufstellungen",
+    "L": "Kein Limit erreicht, höchstens eine Wette pro Spiel",
+}
+
+_STOPP = {
+    "der", "die", "das", "und", "oder", "ist", "sind", "ein", "eine", "einen", "nicht", "mit", "von", "vom",
+    "für", "fur", "auf", "bei", "den", "dem", "des", "im", "in", "zu", "zum", "zur", "als", "auch", "noch",
+    "the", "and", "of", "for", "to", "is", "a", "an", "on", "at", "heim", "gast", "team", "spiel", "faktor",
+}
+
+
+def _tokens(text: str) -> set[str]:
+    t = unicodedata.normalize("NFKD", text.lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    woerter = re.findall(r"[a-z0-9]{3,}", t)
+    return {w for w in woerter if w not in _STOPP}
+
+
+def aehnlich(a: str, b: str, schwelle: float) -> bool:
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb:
+        return False
+    schnitt = len(ta & tb)
+    jaccard = schnitt / len(ta | tb)
+    overlap = schnitt / min(len(ta), len(tb))
+    return jaccard >= schwelle or (schnitt >= 2 and overlap >= 0.6)
+
+
+def _belegt(anp: Mapping[str, Any]) -> bool:
+    q = str(anp.get("quelle", "")).strip().lower()
+    return bool(q) and "nicht gefunden" not in q and q not in ("-", "–", "keine", "none", "n/a", "unbekannt")
+
+
+def regel_g(ausgang: str, letzte: Mapping[str, dict], erste: Mapping[str, dict], schwelle: float) -> tuple[bool, str]:
+    """Prüft Regel G für einen Ausgang. ``letzte``/``erste``: geprüfte Datenblöcke je Modell."""
+    kandidaten = []
+    for m, blk in letzte.items():
+        for anp in blk.get("anpassungen", []):
+            if (
+                anp.get("ausgang") == ausgang
+                and float(anp.get("prozentpunkte", 0)) > 0
+                and anp.get("eingepreist") in ("nein", "teilweise")
+                and _belegt(anp)
+            ):
+                kandidaten.append((m, anp))
+    if not kandidaten:
+        return False, "kein belegter, nicht eingepreister Grund für diesen Ausgang"
+    for m, anp in kandidaten:
+        for m2, anp2 in kandidaten:
+            if m2 != m and aehnlich(anp["faktor"], anp2["faktor"], schwelle):
+                return True, f"„{anp['faktor']}“ von {m} und {m2} genannt"
+    for m, anp in kandidaten:
+        for alt in erste.get(m, {}).get("anpassungen", []):
+            if alt.get("ausgang") == ausgang and aehnlich(anp["faktor"], alt.get("faktor", ""), schwelle):
+                return True, f"„{anp['faktor']}“ ({m}) seit Runde 1, in der Kritik nicht widerlegt"
+    return False, "Gründe nur von einem Modell und erst nach der Kritik-Runde genannt"
+
+
+def runden_schluessel(kaltstart: bool) -> dict[str, tuple[str, ...]]:
+    if kaltstart:
+        return {"erste": ("1+4",), "kritik": ("2+3",), "final": ("2+3",), "update": ("4",)}
+    return {"erste": ("1",), "kritik": ("2",), "final": ("3",), "update": ("4",)}
+
+
+def bewerte_daten(
+    *,
+    cfg: Konfig,
+    kaltstart: bool,
+    analyse_status: str,
+    referenz: Mapping[str, float] | None,
+    tipico: Mapping[str, float] | None,
+    bloecke: Mapping[str, Mapping[str, dict]],
+    runden_status: Mapping[str, Mapping[str, str]],
+    aufstellungen_offiziell: bool,
+    limit_gesperrt: bool,
+    limit_grund: str | None,
+    wette_vorhanden: bool,
+    r1_mit_aufstellung: bool = False,
+) -> dict:
+    """Reiner Rechenkern der Ampel (ohne Datenbank – gut testbar).
+
+    ``bloecke[modell][runde]``: geprüfte Datenblöcke; ``runden_status[modell][runde]``.
+    """
+    rs = runden_schluessel(kaltstart)
+    min_edge = cfg.f("regeln.min_edge_kaltstart") if kaltstart else cfg.f("regeln.min_edge")
+    steuer = float(cfg.e("wettsteuer", 0.0) or 0.0)
+    out: dict[str, Any] = {
+        "kaltstart": kaltstart,
+        "min_edge": min_edge,
+        "ampel": "gelb",
+        "code": None,
+        "grund": None,
+        "empfehlung": None,
+        "mindestquote": None,
+        "bester_tipp": None,
+        "bester_edge": None,
+        "regeln": {},
+        "fair": None,
+        "konsens": None,
+        "konsens_r1": None,
+        "streuung": None,
+        "edge": None,
+        "mindestquoten": None,
+        "modelle_r1": {},
+        "modelle_letzte": {},
+        "basis_runde": None,
+        "argumente": {},
+        "schatten": None,
+    }
+
+    def ergebnis(ampel: str, code: str | None, grund: str) -> dict:
+        out.update(ampel=ampel, code=code, grund=grund)
+        return out
+
+    # 1. Fehlgeschlagene Runden -> Rot A „Modell fehlt"
+    fehlend = []
+    for m in MODELLE:
+        for r, st in runden_status.get(m, {}).items():
+            if st == "fehlgeschlagen":
+                fehlend.append(f"{m} (Runde {r})")
+    if analyse_status == "unvollstaendig":
+        return ergebnis("rot", "A", "Analyse unvollständig")
+
+    if referenz:
+        out["fair"] = R.faire_wahrscheinlichkeiten(referenz)
+
+    # Zahlen je Modell einsammeln
+    erste_bl: dict[str, dict] = {}
+    letzte_bl: dict[str, dict] = {}
+    for m in MODELLE:
+        mb = bloecke.get(m, {})
+        for r in rs["erste"]:
+            if r in mb:
+                erste_bl[m] = mb[r]
+        for r in rs["update"] + rs["final"]:
+            if r in mb and m not in letzte_bl:
+                letzte_bl[m] = mb[r]
+                out.setdefault("_basis", set()).add(r)
+    basis = sorted(out.pop("_basis", set()))
+    out["basis_runde"] = "/".join(basis) if basis else None
+    for m, blk in erste_bl.items():
+        out["modelle_r1"][m] = blk["p"]
+    for m, blk in letzte_bl.items():
+        out["modelle_letzte"][m] = blk["p"]
+        out["argumente"][m] = {
+            "anpassungen": blk.get("anpassungen", []),
+            "gegenargument": blk.get("gegenargument", ""),
+            "sicherheit": blk.get("sicherheit", ""),
+            "tendenz": blk.get("tendenz", ""),
+            "runde": blk.get("runde"),
+        }
+
+    gewichte = cfg.gewichte()
+    if len(erste_bl) == 3:
+        out["konsens_r1"] = R.konsens({m: _anteile(b) for m, b in erste_bl.items()}, gewichte)
+
+    if fehlend:
+        return ergebnis("rot", "A", "Modell fehlt: " + ", ".join(fehlend))
+    if analyse_status in ("neu", "abgewaehlt"):
+        return ergebnis("gelb", None, "Analyse noch nicht gestartet")
+    if not referenz:
+        return ergebnis("gelb", None, "Referenzquote nicht gefunden – bitte prüfen oder manuell eintragen")
+    if len(letzte_bl) < 3:
+        return ergebnis("gelb", None, "Analyse läuft")
+
+    anteile = {m: _anteile(b) for m, b in letzte_bl.items()}
+    kons = R.konsens(anteile, gewichte)
+    streu = R.streuung(anteile)
+    out["konsens"] = kons
+    out["streuung"] = streu
+    fair = out["fair"]
+    out["mindestquoten"] = {a: R.mindestquote(kons[a], min_edge, steuer) for a in R.AUSGAENGE}
+
+    if not tipico:
+        return ergebnis("gelb", None, "Tipico-Quote nicht gefunden – bitte prüfen oder manuell eintragen")
+
+    edges = {a: R.edge(kons[a], tipico[a], steuer) for a in R.AUSGAENGE}
+    out["edge"] = edges
+    bester = max(R.AUSGAENGE, key=lambda a: edges[a])
+    out["bester_tipp"] = bester
+    out["bester_edge"] = edges[bester]
+    out["schatten"] = {"tipp": bester, "quote": float(tipico[bester]), "edge": edges[bester]}
+
+    # Regel A: alle Runden + offizielle Aufstellungen
+    update_fertig = all(
+        any(runden_status.get(m, {}).get(r) == "fertig" for r in rs["update"]) for m in MODELLE
+    )
+    erste_mit_aufstellung = kaltstart and bool(r1_mit_aufstellung) and all(
+        runden_status.get(m, {}).get("1+4") == "fertig" for m in MODELLE
+    )
+    final_fertig = all(any(runden_status.get(m, {}).get(r) == "fertig" for r in rs["final"]) for m in MODELLE)
+    a_ok = final_fertig and (update_fertig or erste_mit_aufstellung)
+    a_text = "vollständig" if a_ok else ("Aufstellungen fehlen noch" if final_fertig else "Runden laufen")
+
+    l_ok = not limit_gesperrt and not wette_vorhanden
+    l_text = "frei" if l_ok else (limit_grund or "Auf dieses Spiel wurde bereits gewettet")
+
+    qmin, qmax = cfg.f("regeln.quote_min"), cfg.f("regeln.quote_max")
+    max_streu = cfg.f("regeln.max_streuung")
+    schwelle = cfg.f("regeln.grund_aehnlichkeit")
+    gruen = []
+    for a in R.AUSGAENGE:
+        reg: dict[str, dict] = {}
+        reg["E"] = {
+            "ok": edges[a] >= min_edge - 1e-12,
+            "text": f"Edge {R.prozent_text(edges[a])} (min. {R.prozent_text(min_edge, 0)})",
+        }
+        ueber = {m: anteile[m][a] > fair[a] for m in MODELLE}
+        reg["R"] = {
+            "ok": all(ueber.values()),
+            "text": "alle drei über fair" if all(ueber.values())
+            else "nicht über fair: " + ", ".join(m for m, ok in ueber.items() if not ok),
+        }
+        reg["S"] = {
+            "ok": streu[a] * 100 <= max_streu + 1e-9,
+            "text": f"Streuung {R.runden(streu[a] * 100, 1):g} Pp (max. {max_streu:g})",
+        }
+        g_ok, g_text = regel_g(a, letzte_bl, erste_bl, schwelle)
+        reg["G"] = {"ok": g_ok, "text": g_text}
+        q = float(tipico[a])
+        reg["Q"] = {"ok": qmin - 1e-9 <= q <= qmax + 1e-9, "text": f"Quote {q:.2f} (Bereich {qmin:.2f}–{qmax:.2f})"}
+        reg["A"] = {"ok": a_ok, "text": a_text}
+        reg["L"] = {"ok": l_ok, "text": l_text}
+        out["regeln"][a] = reg
+        if all(v["ok"] for v in reg.values()):
+            gruen.append(a)
+
+    if gruen:
+        tipp = max(gruen, key=lambda a: edges[a])
+        out["empfehlung"] = tipp
+        out["mindestquote"] = out["mindestquoten"][tipp]
+        return ergebnis("gruen", None, f"Empfehlung: {R.AUSGANG_NAME[tipp]} ({tipp})")
+
+    out["mindestquote"] = out["mindestquoten"][bester]
+    reg_b = out["regeln"][bester]
+    erste_verletzung = next(c for c in REGEL_CODES if not reg_b[c]["ok"])
+    if not a_ok:
+        # Gelb, solange Runden laufen oder Aufstellungen fehlen
+        vorl = next((c for c in REGEL_CODES if c != "A" and not reg_b[c]["ok"]), None)
+        zusatz = f" (vorläufig: Regel {vorl} verletzt – {reg_b[vorl]['text']})" if vorl else " (vorläufig alle anderen Regeln erfüllt)"
+        return ergebnis("gelb", None, a_text + zusatz)
+    return ergebnis("rot", erste_verletzung, f"Regel {erste_verletzung}: {reg_b[erste_verletzung]['text']}")
+
+
+def _anteile(blk: Mapping[str, Any]) -> dict[str, float]:
+    p = {a: float(blk["p"][a]) for a in R.AUSGAENGE}
+    s = sum(p.values())
+    return {a: p[a] / s for a in R.AUSGAENGE}
+
+
+def _quoten(row: dict | None) -> dict[str, float] | None:
+    if not row or row.get("q1") is None:
+        return None
+    return {"1": float(row["q1"]), "X": float(row["qx"]), "2": float(row["q2"])}
+
+
+def bewerte(db: DB, cfg: Konfig, spiel_id: str, *, speichern: bool = True) -> dict:
+    """Sammelt alle Daten eines Spiels aus der Datenbank und bewertet es."""
+    spiel = db.spiel(spiel_id)
+    if spiel is None:
+        raise KeyError(spiel_id)
+    bloecke: dict[str, dict[str, dict]] = {m: {} for m in MODELLE}
+    status: dict[str, dict[str, str]] = {m: {} for m in MODELLE}
+    for r in db.runden_von(spiel_id):
+        status.setdefault(r["modell"], {})[r["runde"]] = r["status"]
+        if r["status"] == "fertig" and r["gueltig"] and r["datenblock"]:
+            bloecke.setdefault(r["modell"], {})[r["runde"]] = json.loads(r["datenblock"])
+    ref_row = db.letzte_quoten(spiel_id, "referenz")
+    tip_row = db.letzte_quoten(spiel_id, "tipico")
+    st = limit_status(db, cfg)
+    ph = ",".join("?" * len(AKTIVE_STATUS))
+    wette = db.wert(
+        f"SELECT COUNT(*) FROM wetten WHERE spiel_id=? AND probelauf=0 AND status IN ({ph}) AND status != 'bestaetigt' "
+        "AND status != 'wartet_fenster' AND status != 'rueckfrage'",
+        (spiel_id, *AKTIVE_STATUS),
+    )
+    bew = bewerte_daten(
+        cfg=cfg,
+        kaltstart=bool(spiel["kaltstart"]),
+        analyse_status=spiel["analyse_status"],
+        referenz=_quoten(ref_row),
+        tipico=_quoten(tip_row),
+        bloecke=bloecke,
+        runden_status=status,
+        aufstellungen_offiziell=bool(spiel["aufstellungen_offiziell"]),
+        limit_gesperrt=st.gesperrt,
+        limit_grund=st.grund,
+        wette_vorhanden=bool(wette),
+        r1_mit_aufstellung=bool(spiel.get("r1_mit_aufstellung")),
+    )
+    bew["referenz"] = {"quoten": _quoten(ref_row), "anbieter": ref_row and ref_row["anbieter"],
+                       "quelle": ref_row and ref_row["quelle"], "zeit": ref_row and ref_row["zeit"]}
+    bew["tipico"] = {"quoten": _quoten(tip_row), "quelle": tip_row and tip_row["quelle"],
+                     "zeit": tip_row and tip_row["zeit"]}
+    if ref_row:
+        bew["marge"] = R.marge(_quoten(ref_row))
+    if speichern:
+        letzte = db.letzte_bewertung(spiel_id)
+        if not letzte or _vergleich(letzte["daten"]) != _vergleich(bew):
+            db.speichere_bewertung(spiel_id, bew)
+    return bew
+
+
+def _vergleich(b: dict) -> str:
+    return json.dumps({k: b.get(k) for k in ("ampel", "code", "grund", "konsens", "edge", "empfehlung", "tipico", "referenz")},
+                      sort_keys=True, default=str)

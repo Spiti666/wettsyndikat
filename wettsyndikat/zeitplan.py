@@ -1,0 +1,196 @@
+"""Zeitpläne (Abschnitt 2, Schritte 5, 8 und 9; Abschnitt 7.2 Wettfenster).
+
+- Ab 75 Minuten vor Anpfiff alle 3 Minuten prüfen, ob FotMob die offiziellen
+  Aufstellungen zeigt; dann automatisch Runde 4 starten.
+- Analysen, die bis kurz vor Anpfiff nicht fertig sind: „Analyse unvollständig".
+- Wetten „im Wettfenster": warten, bis Runde 4 durch ist und die Ampel noch
+  grün ist, dann zwischen WETTFENSTER setzen. Springt die Ampel vorher auf Rot,
+  wird der Nutzer erneut gefragt.
+- Beim Anpfiff die Schlussquote der Referenz sichern, nach Abpfiff das Ergebnis.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from datetime import timedelta
+
+from . import ampel, zeit
+from . import rechnung as R
+from .analyse import LAUFEND
+from .notaus import NotAusAktiv
+
+log = logging.getLogger(__name__)
+
+
+class Zeitplan:
+    def __init__(self, app):
+        self.app = app
+        self.cfg = app.cfg
+        self.db = app.db
+        self._task: asyncio.Task | None = None
+        self._aufstellung_geprueft: dict[str, float] = {}
+        self._ergebnis_geprueft: dict[str, float] = {}
+        self._schluss_versuche: dict[str, int] = {}
+        self.letzter_takt: str | None = None
+
+    def starten(self) -> None:
+        if self._task is None or self._task.done():
+            self._task = self.app.notaus.starte(self._schleife(), name="zeitplan")
+
+    @property
+    def aktiv(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def _schleife(self) -> None:
+        while True:
+            try:
+                await self.takt()
+            except (NotAusAktiv, asyncio.CancelledError):
+                raise
+            except Exception:  # noqa: BLE001
+                log.exception("Fehler im Zeitplan")
+            await asyncio.sleep(30)
+
+    def _relevante_spiele(self) -> list[dict]:
+        # heute und die letzten sieben Tage (für nachzutragende Ergebnisse)
+        ab = zeit.heute_lokal() - timedelta(days=7)
+        return self.db.alle("SELECT * FROM spiele WHERE datum >= ? ORDER BY anpfiff", (ab.isoformat(),))
+
+    async def takt(self) -> None:
+        self.letzter_takt = zeit.iso(zeit.jetzt())
+        jetzt = time.monotonic()
+        min_vor = self.cfg.f("wettfenster.min_minuten_vor_anpfiff")
+        ab_min = self.cfg.f("ablauf.aufstellung_pruefen_ab_min")
+        intervall = self.cfg.f("ablauf.aufstellung_intervall_min") * 60
+        for s in self._relevante_spiele():
+            sid = s["id"]
+            bis = zeit.minuten_bis(s["anpfiff"])
+            analysiert = s["analyse_status"] not in ("neu", "abgewaehlt")
+
+            # Aufstellungen prüfen (ab 75 Min. vor Anpfiff, alle 3 Minuten)
+            if (analysiert and not s["aufstellungen_offiziell"] and -5 < bis <= ab_min
+                    and jetzt - self._aufstellung_geprueft.get(sid, 0) >= intervall):
+                self._aufstellung_geprueft[sid] = jetzt
+                _, auf, stand = await self.app.analyse.aufstellung_lesen(s)
+                if auf and auf.get("offiziell"):
+                    self.db.setze_spiel(sid, aufstellungen_offiziell=1, aufstellungen_zeit=stand)
+                    self.db.protokoll("zeitplan", f"Offizielle Aufstellungen da: {s['heim']} – {s['auswaerts']}", spiel_id=sid)
+                    s = self.db.spiel(sid)
+
+            if (s["analyse_status"] == "warte_aufstellung" and s["aufstellungen_offiziell"]
+                    and not self.app.analyse.laeuft(sid) and bis > min_vor):
+                self.app.analyse.starte_runde_4(sid)
+
+            # Frist: laufende Analyse kurz vor Anpfiff -> unvollständig
+            if bis <= min_vor and s["analyse_status"] in LAUFEND:
+                task = self.app.analyse.aufgaben.get(sid)
+                if task and not task.done():
+                    task.cancel()
+                self.db.setze_spiel(sid, analyse_status="unvollstaendig", hinweis="Analyse unvollständig: Anpfiff zu nah")
+                ampel.bewerte(self.db, self.cfg, sid)
+            if bis <= min_vor and s["kaltstart"] and s["analyse_status"] == "warte_aufstellung":
+                self.db.setze_spiel(sid, analyse_status="unvollstaendig",
+                                    hinweis="Analyse unvollständig: offizielle Aufstellungen kamen zu spät")
+                ampel.bewerte(self.db, self.cfg, sid)
+
+            # Schlussquote beim Anpfiff
+            schluss_min = self.cfg.f("ablauf.schlussquote_minuten_vor_anpfiff")
+            if (analysiert and s["schluss_zeit"] is None and -10 < bis <= schluss_min
+                    and self._schluss_versuche.get(sid, 0) < 4):
+                self._schluss_versuche[sid] = self._schluss_versuche.get(sid, 0) + 1
+                await self.schlussquote(s)
+
+            # Ergebnis nach Abpfiff
+            ab = self.cfg.f("ablauf.ergebnis_pruefen_ab_min")
+            iv = self.cfg.f("ablauf.ergebnis_intervall_min") * 60
+            if analysiert and s["ergebnis"] is None and bis <= -ab and bis > -60 * 24 * 7 \
+                    and jetzt - self._ergebnis_geprueft.get(sid, 0) >= iv:
+                self._ergebnis_geprueft[sid] = jetzt
+                await self.ergebnis(s)
+
+        await self.wettfenster()
+
+    async def schlussquote(self, s: dict) -> None:
+        try:
+            ref = await self.app.oddsportal.referenzquote(s["liga"], s["heim"], s["auswaerts"], s["anpfiff"])
+        except (NotAusAktiv, asyncio.CancelledError):
+            raise
+        except Exception as ex:  # noqa: BLE001
+            self.db.protokoll("zeitplan", f"Schlussquote nicht gelesen: {ex}", stufe="warnung", spiel_id=s["id"])
+            return
+        if not ref:
+            self.db.protokoll("zeitplan", "Schlussquote: nicht gefunden", stufe="warnung", spiel_id=s["id"])
+            return
+        q = ref["quoten"]
+        self.db.speichere_quoten(s["id"], "referenz", q, anbieter=ref["anbieter"], quelle=ref["quelle"], anlass="schluss",
+                                 zeit=ref["zeit"])
+        self.db.setze_spiel(s["id"], schluss_q1=q["1"], schluss_qx=q["X"], schluss_q2=q["2"],
+                            schluss_anbieter=ref["anbieter"], schluss_zeit=ref["zeit"])
+        self.db.protokoll("zeitplan", f"Schlussquote gesichert ({ref['anbieter']})", spiel_id=s["id"])
+        self.clv_berechnen(s["id"])
+
+    def clv_berechnen(self, spiel_id: str) -> None:
+        s = self.db.spiel(spiel_id)
+        if s["schluss_q1"] is None:
+            return
+        q = {"1": s["schluss_q1"], "X": s["schluss_qx"], "2": s["schluss_q2"]}
+        for w in self.db.alle("SELECT * FROM wetten WHERE spiel_id=? AND status='platziert' AND quote_erhalten IS NOT NULL",
+                              (spiel_id,)):
+            clv = R.clv(w["quote_erhalten"], R.faire_quote(q, w["tipp"]))
+            self.db.setze_wette(w["id"], clv=clv)
+
+    async def ergebnis(self, s: dict) -> None:
+        try:
+            pp = await self.app.fotmob.spiel(s["id"], s.get("fotmob_url"))
+        except (NotAusAktiv, asyncio.CancelledError):
+            raise
+        except Exception as ex:  # noqa: BLE001
+            self.db.protokoll("zeitplan", f"Ergebnis nicht gelesen: {ex}", stufe="warnung", spiel_id=s["id"])
+            return
+        erg = self.app.fotmob.ergebnis(pp)
+        if erg.get("abgesagt"):
+            self.db.setze_spiel(s["id"], hinweis="Spiel abgesagt/verlegt")
+            return
+        if not erg.get("ergebnis"):
+            return
+        self.ergebnis_eintragen(s["id"], erg["tore_heim"], erg["tore_auswaerts"])
+
+    def ergebnis_eintragen(self, spiel_id: str, tore_heim: int, tore_auswaerts: int) -> None:
+        erg = "1" if tore_heim > tore_auswaerts else ("2" if tore_auswaerts > tore_heim else "X")
+        self.db.setze_spiel(spiel_id, ergebnis=erg, tore_heim=tore_heim, tore_auswaerts=tore_auswaerts)
+        s = self.db.spiel(spiel_id)
+        self.db.protokoll("zeitplan", f"Ergebnis: {s['heim']} {tore_heim}:{tore_auswaerts} {s['auswaerts']}", spiel_id=spiel_id)
+        for w in self.db.alle("SELECT * FROM wetten WHERE spiel_id=? AND status='platziert'", (spiel_id,)):
+            if w["quote_erhalten"] is None:
+                continue
+            gewonnen = w["tipp"] == erg
+            self.db.setze_wette(w["id"], ergebnis="gewonnen" if gewonnen else "verloren",
+                                gewinn=R.gewinn(w["einsatz"], w["quote_erhalten"], gewonnen))
+
+    async def wettfenster(self) -> None:
+        start = self.cfg.f("wettfenster.start_minuten_vor_anpfiff")
+        ende = self.cfg.f("wettfenster.ende_minuten_vor_anpfiff")
+        for w in self.db.wetten_mit_status("wartet_fenster"):
+            s = self.db.spiel(w["spiel_id"])
+            bis = zeit.minuten_bis(s["anpfiff"])
+            if bis <= ende:
+                self.db.setze_wette(w["id"], status="nicht_platziert",
+                                    grund="Wettfenster verpasst (Runde 4 nicht rechtzeitig abgeschlossen)")
+                self.db.protokoll("zeitplan", f"Wette #{w['id']}: Wettfenster verpasst", stufe="warnung", spiel_id=s["id"])
+                continue
+            bew = ampel.bewerte(self.db, self.cfg, s["id"])
+            if bew["ampel"] == "rot" and not w["uebersteuert"]:
+                self.db.setze_wette(w["id"], status="rueckfrage",
+                                    grund=f"Ampel ist auf Rot gesprungen ({bew['grund']}) – bitte erneut entscheiden")
+                self.db.protokoll("zeitplan", f"Wette #{w['id']}: Rückfrage, Ampel Rot", stufe="warnung", spiel_id=s["id"])
+                continue
+            if s["analyse_status"] != "fertig":
+                continue  # Runde 4 noch nicht durch
+            if bis > start:
+                continue  # Fenster noch nicht offen
+            if bew["ampel"] != "gruen" and not w["uebersteuert"]:
+                self.db.setze_wette(w["id"], status="rueckfrage",
+                                    grund=f"Ampel nach Runde 4: {bew['ampel']} ({bew['grund']}) – bitte erneut entscheiden")
+                continue
+            self.app.wette_starten(w["id"])

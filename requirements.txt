@@ -1,0 +1,11 @@
+# Wettsyndikat – benötigte Pakete (Python 3.11 bis 3.13 empfohlen)
+fastapi>=0.165,<1
+uvicorn[standard]>=0.55,<1
+playwright>=1.65,<2
+httpx>=0.29,<1
+ruamel.yaml>=0.19,<0.20
+tzdata>=2026.1
+
+# nur für die Abnahmetests
+pytest>=9.0,<10
+pytest-asyncio>=1.5,<2
