@@ -66,14 +66,21 @@ class App:
     def wiederherstellen(self) -> None:
         """9.2: Absturz während einer Wette -> beim Neustart nie blind erneut setzen.
         „uebermittlung“ (Platzierungsklick war begonnen) -> unklar, Spiel bleibt gesperrt.
-        „laeuft“ ohne begonnene Übermittlung -> nicht platziert (es wurde nachweislich nichts geklickt)."""
+        „laeuft“ (Altstatus früherer Versionen, auch nach dem Klick möglich) -> vorsichtshalber unklar.
+        „vorbereitung“ (Wettschein wurde nur vorbereitet, kein Klick) -> nicht platziert."""
+        for w in self.db.wetten_mit_status("laeuft"):
+            self.db.setze_wette(w["id"], status="unklar",
+                                grund="Ausführung einer früheren App-Version wurde unterbrochen – Ausgang offen: in "
+                                      "„Meine Wetten“ anhand der Wett-ID prüfen, nie blind erneut setzen")
+            self.db.protokoll("start", f"Wette #{w['id']} (Altstatus „laeuft“) nach Neustart auf „unklar“ gesetzt",
+                              stufe="warnung", spiel_id=w["spiel_id"], wette_id=w["id"])
         for w in self.db.wetten_mit_status("uebermittlung"):
             self.db.setze_wette(w["id"], status="unklar",
                                 grund="App wurde während der Übermittlung beendet – Ausgang offen: in „Meine Wetten“ "
                                       "anhand der Wett-ID prüfen, nie blind erneut setzen")
             self.db.protokoll("start", f"Wette #{w['id']} nach Neustart auf „unklar“ gesetzt (Übermittlung begonnen)",
                               stufe="warnung", spiel_id=w["spiel_id"], wette_id=w["id"])
-        for w in self.db.wetten_mit_status("laeuft"):
+        for w in self.db.wetten_mit_status("vorbereitung"):
             self.db.setze_wette(w["id"], status="nicht_platziert",
                                 grund="App wurde vor der Übermittlung beendet – nicht übermittelt")
             self.db.protokoll("start", f"Wette #{w['id']} nach Neustart: vor der Übermittlung abgebrochen",

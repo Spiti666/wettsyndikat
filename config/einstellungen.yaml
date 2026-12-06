@@ -44,6 +44,7 @@ ablauf:
   ergebnis_pruefen_ab_min: 110   # nach Anpfiff: ab hier Ergebnis bei FotMob abfragen
   ergebnis_intervall_min: 15
   schlussquote_minuten_vor_anpfiff: 2  # Schlussquote der Referenz kurz vor Anpfiff sichern
+  bestaetigung_timeout_sek: 30   # so lange wartet die App nach dem Klick auf Bestätigung oder Ablehnung
   seiten_pause_sek: 2.5          # Pause nach jedem Seitenwechsel bei Tipico (ruhiges Tempo)
 
 probelauf: true                  # [PROBELAUF] an: alles bis zum ausgefüllten Wettschein, kein Klick auf „Wette platzieren"

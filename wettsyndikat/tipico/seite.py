@@ -92,6 +92,14 @@ class Abbruch(Exception):
         self.art = art
 
 
+def _meldungszeile(text: str, muster_liste) -> str | None:
+    """Die Zeile des Textes, in der eines der Muster vorkommt (für einen lesbaren Grund)."""
+    for zeile in (text or "").splitlines():
+        if finder.treffer(zeile, muster_liste):
+            return zeile.strip()[:200]
+    return None
+
+
 def quote_aus_text(text: str) -> float | None:
     funde = _QUOTE.findall(text or "")
     return float(funde[-1].replace(",", ".")) if funde else None
@@ -467,20 +475,28 @@ class TipicoSeite:
         self.log(f"Quotenänderung auf {neue_quote:.2f} unter Mindestquote {mindestquote:.2f} – nicht angenommen", "warnung")
         return False
 
-    async def bestaetigung_abwarten(self, timeout: float = 30) -> dict:
-        """Schritt 10: Bestätigung mit Wett-ID abwarten."""
+    async def bestaetigung_abwarten(self, timeout: float | None = None) -> dict:
+        """Schritt 10: nach dem Platzierungsklick auf ein EINDEUTIGES Ergebnis warten.
+        {"bestaetigt": True, "wett_id"} | {"bestaetigt": False, "abgelehnt": Text} (eindeutige Ablehnung) |
+        {"bestaetigt": False, "fehler": Text} (technische/mehrdeutige Meldung oder nichts -> Ausgang offen)."""
+        timeout = float(timeout if timeout is not None else self.cfg.e("ablauf.bestaetigung_timeout_sek", 30))
         ende = asyncio.get_event_loop().time() + timeout
         id_muster = re.compile(self.sel.get("wett_id_regex", r"ID\s*[:#]?\s*([A-Z0-9-]{6,})"), re.I)
+        letzte_meldung = None
         while asyncio.get_event_loop().time() < ende:
             text = await finder.seitentext(self.page)
             if finder.treffer(text, self.sel.get("bestaetigung_texte", [])):
                 m = id_muster.search(text)
                 return {"bestaetigt": True, "wett_id": m.group(1) if m else None, "text": text[:2000]}
-            fehler = finder.treffer((await self.wettschein_text()) or "", self.sel.get("fehler_texte", []))
-            if fehler:
-                return {"bestaetigt": False, "fehler": fehler, "text": text[:2000]}
+            schein = (await self.wettschein_text()) or ""
+            abgelehnt = _meldungszeile(schein, self.sel.get("ablehnung_texte", []))
+            if abgelehnt:
+                return {"bestaetigt": False, "abgelehnt": abgelehnt}
+            meldung = _meldungszeile(schein, self.sel.get("fehler_texte", []))
+            if meldung:
+                letzte_meldung = meldung                    # weiter warten: eine Bestätigung kann noch folgen
             await asyncio.sleep(1.0)
-        return {"bestaetigt": False, "fehler": "keine Bestätigung erkannt"}
+        return {"bestaetigt": False, "fehler": letzte_meldung or "keine Bestätigung erkannt"}
 
     async def in_meine_wetten(self, spiel: dict, wett_id: str | None = None) -> dict:
         """„Meine Wetten“ öffnen und nachsehen. Nachweis einer Platzierung ist NUR die Wett-ID;

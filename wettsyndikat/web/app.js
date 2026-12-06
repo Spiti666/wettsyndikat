@@ -5,7 +5,7 @@ const MODELLE = ["Claude", "GPT", "Gemini"];
 const AUSG = ["1", "X", "2"];
 const TIPP = { "1": "Heimsieg", "X": "Unentschieden", "2": "Auswärtssieg" };
 const STATUS_TEXT = {
-  entwurf: "auf dem Wettzettel", bestaetigt: "wartet", wartet_fenster: "wartet auf Wettfenster", laeuft: "läuft",
+  entwurf: "auf dem Wettzettel", bestaetigt: "wartet", wartet_fenster: "wartet auf Wettfenster", laeuft: "läuft", vorbereitung: "Wettschein wird vorbereitet",
   uebermittlung: "Übermittlung läuft", platziert: "platziert", nicht_platziert: "nicht platziert", probelauf_ok: "Probelauf ok", unklar: "unklar – prüfen!",
   rueckfrage: "Rückfrage", verworfen: "verworfen",
 };
@@ -44,7 +44,7 @@ function ampelHtml(a, code, grund, klein = false) {
 }
 function statusPille(st) {
   const farbe = { platziert: "gruen", probelauf_ok: "gruen", nicht_platziert: "rot", unklar: "rot", rueckfrage: "gelb",
-    laeuft: "gelb", wartet_fenster: "", bestaetigt: "" }[st] ?? "";
+    laeuft: "gelb", vorbereitung: "gelb", uebermittlung: "gelb", wartet_fenster: "", bestaetigt: "" }[st] ?? "";
   return `<span class="pille ${farbe}">${esc(STATUS_TEXT[st] || st)}</span>`;
 }
 function tippLang(tipp, spiel) {

@@ -63,7 +63,7 @@ class TipicoAusfuehrung:
         echt_bestaetigt = not bool(w["probelauf"])
         tipp, einsatz, mindestquote = w["tipp"], float(w["einsatz"]), float(w["mindestquote"])
         steuer = float(self.cfg.e("wettsteuer", 0.0) or 0.0)
-        self.db.setze_wette(wette_id, status="laeuft", grund=None)
+        self.db.setze_wette(wette_id, status="vorbereitung", grund="Wettschein wird vorbereitet")
         page = None
         seite: TipicoSeite | None = None
         # True, sobald „uebermittlung“ dauerhaft gespeichert ist (vor dem Platzierungsklick)
@@ -157,8 +157,10 @@ class TipicoAusfuehrung:
             best = await seite.bestaetigung_abwarten()
             bild_nach = await seite.bild(f"bestaetigung_{wette_id}")
             if not best.get("bestaetigt"):
+                if best.get("abgelehnt"):                 # nur eine eindeutige Ablehnung gibt das Spiel frei
+                    return ende("nicht_platziert", f"Tipico hat abgelehnt: {best['abgelehnt']}", screenshot_nach=bild_nach)
                 if best.get("fehler") and best["fehler"] != "keine Bestätigung erkannt":
-                    return ende("nicht_platziert", f"Tipico hat abgelehnt: {best['fehler']}", screenshot_nach=bild_nach)
+                    return unklar(f"Meldung nach dem Klick: „{best['fehler']}“", screenshot_nach=bild_nach)
                 return unklar("Keine Bestätigung erkannt", screenshot_nach=bild_nach)
             if not best.get("wett_id"):
                 return unklar("Bestätigung ohne Wett-ID", screenshot_nach=bild_nach, quote_erhalten=quote_final)

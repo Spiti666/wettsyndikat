@@ -31,6 +31,7 @@ class TipicoSzenario:
     ohne_wett_id: bool = False           # Bestätigung ohne Wett-ID
     meine_wetten_ohne_id: bool = False   # „Meine Wetten“ zeigt die Wette ohne Wett-ID
     bestaetigung_verzoegert: bool = False  # Bestätigung erst nach 3,5 s (Wettschein bleibt so lange stehen)
+    meldung_nach_klick: str | None = None  # technische Meldung nach dem Klick (Wette evtl. trotzdem angenommen)
     quotenaenderung: str | None = None   # neue Quote beim Platzieren
     platziert: list = field(default_factory=list)
     aufrufe: list = field(default_factory=list)
@@ -60,7 +61,8 @@ def _event(s: TipicoSzenario) -> str:
     q1, qx, q2 = s.quoten
     szen = json.dumps({"steuer": s.steuer, "quotenaenderung": s.quotenaenderung, "heim": s.heim, "gast": s.gast,
                        "gebuehr": s.gebuehr, "ablehnung": s.ablehnung, "ohne_id": s.ohne_wett_id,
-                       "verzoegert": s.bestaetigung_verzoegert})
+                       "verzoegert": s.bestaetigung_verzoegert,
+                       "meldung": s.meldung_nach_klick})
     return f"""
 <div><h1>{s.heim} – {s.gast}</h1><div>Fußball · Deutschland · Bundesliga</div><div>{t:%d.%m.%Y} {t:%H:%M}</div></div>
 {s.extra_html}
@@ -108,6 +110,10 @@ async function platzieren() {{
     return;
   }}
   if (S.ablehnung) {{ document.getElementById('meldung').textContent = S.ablehnung; return; }}
+  if (S.meldung) {{   // Tipico hat den Auftrag erhalten, die Bestätigung kommt aber nicht an
+    await fetch('/__platziert', {{method: 'POST', body: JSON.stringify({{t: auswahl.t, q: auswahl.q, einsatz: document.getElementById('einsatz').value}})}});
+    document.getElementById('meldung').textContent = S.meldung; return;
+  }}
   await fetch('/__platziert', {{method: 'POST', body: JSON.stringify({{t: auswahl.t, q: auswahl.q, einsatz: document.getElementById('einsatz').value}})}});
   const fertig = () => {{ document.getElementById('schein').innerHTML = S.ohne_id ? '<p>Deine Wette wurde erfolgreich platziert.</p>'
     : '<p>Deine Wette wurde erfolgreich platziert. Wett-ID: TIP-ABC12345</p>'; }};

@@ -312,10 +312,16 @@ async def test_wiederherstellung_nach_neustart(cfg, db, spiel):
     db.setze_wette(wid_offen, status="uebermittlung")              # Absturz während der Übermittlung
     spiel_anlegen(db, sid="2002", heim="Hertha BSC", gast="Hannover 96")
     wid_vorher = db.ausfuehren("INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, status, probelauf, erstellt)"
-                               " VALUES('2002','1',1.0,2.0,'laeuft',0,?)", (jetzt_utc(),))
+                               " VALUES('2002','1',1.0,2.0,'vorbereitung',0,?)", (jetzt_utc(),))
+    spiel_anlegen(db, sid="3003", heim="Bochum", gast="Magdeburg")
+    wid_alt = db.ausfuehren("INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, status, probelauf, erstellt)"
+                            " VALUES('3003','1',1.0,2.0,'laeuft',0,?)", (jetzt_utc(),))   # Datenbank der alten Version
     App(cfg, db).wiederherstellen()                                  # = Neustart der App
     assert db.wette(wid_offen)["status"] == "unklar"
-    assert db.wette(wid_vorher)["status"] == "nicht_platziert"       # vor dem Klick abgebrochen
+    assert db.wette(wid_vorher)["status"] == "nicht_platziert"       # nur vorbereitet, kein Klick
+    assert db.wette(wid_alt)["status"] == "unklar"                   # Altstatus: vorsichtshalber unklar
+    with pytest.raises(SperreVerletzt):
+        pruefe_wette(db, cfg, spiel_id="3003", tipp="1", einsatz=1.0, mindestquote=2.0, probelauf=False)
     with pytest.raises(SperreVerletzt):
         pruefe_wette(db, cfg, spiel_id="1001", tipp="1", einsatz=1.0, mindestquote=2.0, probelauf=False)
 
@@ -354,3 +360,31 @@ async def test_langsame_bestaetigung_wird_nicht_als_quotenaenderung_missverstand
     erg, w, _ = await ausfuehren(cfg, db, sz, wid)
     assert erg["status"] == "platziert", erg
     assert w["wett_id"] == "TIP-ABC12345" and len(sz.platziert) == 1
+
+
+
+async def test_technische_meldung_nach_dem_klick_ergibt_unklar(cfg, db, spiel):
+    """„Netzwerkfehler beim Abrufen der Bestätigung“ ist keine Ablehnung – der Auftrag kann angenommen sein."""
+    from wettsyndikat.sperren import SperreVerletzt, pruefe_wette
+    cfg.speichern({"ablauf.bestaetigung_timeout_sek": 4})
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], meldung_nach_klick="Netzwerkfehler beim Abrufen der Bestätigung")
+    wid = neue_wette(db, probelauf=0)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "unklar" and "Netzwerkfehler" in erg["grund"]
+    assert len(sz.platziert) == 1                                   # simuliert: Tipico hatte den Auftrag
+    with pytest.raises(SperreVerletzt):
+        pruefe_wette(db, cfg, spiel_id="1001", tipp="1", einsatz=1.0, mindestquote=2.0, probelauf=False)
+
+
+async def test_status_vorbereitung_waehrend_der_wettschein_ausgefuellt_wird(cfg, db, spiel, monkeypatch):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"])
+    wid = neue_wette(db, probelauf=1)
+    gesehen = []
+    original = seite_modul.TipicoSeite.einsatz_eintragen
+
+    async def merken(self, einsatz):
+        gesehen.append(db.wette(wid)["status"])
+        return await original(self, einsatz)
+    monkeypatch.setattr(seite_modul.TipicoSeite, "einsatz_eintragen", merken)
+    erg, _, _ = await ausfuehren(cfg, db, sz, wid)
+    assert gesehen == ["vorbereitung"] and erg["status"] == "probelauf_ok"

@@ -47,7 +47,7 @@ def logbuch(db: DB, *, von: str | None = None, bis: str | None = None) -> list[d
         bd = bew["daten"] if bew else {}
         chats = {c["modell"]: c for c in db.alle("SELECT * FROM chats WHERE spiel_id=?", (sid,))}
         wetten = db.alle("SELECT * FROM wetten WHERE spiel_id=? AND probelauf=0 AND status IN "
-                         "('platziert','unklar','nicht_platziert','laeuft','wartet_fenster','rueckfrage','bestaetigt') "
+                         "('platziert','unklar','nicht_platziert','laeuft','vorbereitung','uebermittlung','wartet_fenster','rueckfrage','bestaetigt') "
                          "ORDER BY id", (sid,))
         platziert = [w for w in wetten if w["status"] == "platziert"]
         wette = platziert[-1] if platziert else None

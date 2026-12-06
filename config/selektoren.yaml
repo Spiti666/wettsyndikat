@@ -243,7 +243,12 @@ tipico:
   wett_id_regex: "(?:wett-?id|wettschein-?(?:nr\\.?|nummer)|ticket-?(?:id|nr\\.?))\\s*[:#]?\\s*([A-Z0-9][A-Z0-9-]{5,})"
   steuer_texte: ["re:wettsteuer", "re:steuer\\s*[:(]", "re:abzüglich.*steuer"]
   quotenaenderung_texte: ["re:quote (hat sich )?geändert", "re:quoten haben sich geändert", "re:neue quote"]   # nicht die feste Beschriftung „Alle Quotenänderungen akzeptieren“
-  fehler_texte: ["re:fehler", "re:nicht möglich", "re:abgelehnt", "re:ungültig", "re:zu niedrig", "re:überschritten"]
+  # Nach dem Platzierungsklick gibt NUR eine eindeutige Ablehnung des Auftrags das Spiel wieder frei.
+  ablehnung_texte: ["re:wette (wurde )?(nicht angenommen|abgelehnt)", "re:wettschein (wurde )?(nicht angenommen|abgelehnt)",
+                    "re:wette konnte nicht (platziert|angenommen) werden", "re:einsatz (ist )?zu (hoch|niedrig)",
+                    "re:(mindest|höchst)einsatz (nicht erreicht|überschritten)"]
+  # Technische oder mehrdeutige Meldungen nach dem Klick -> Ausgang „unklar“ (Spiel bleibt gesperrt)
+  fehler_texte: ["re:fehler", "re:nicht möglich", "re:ungültig", "re:zu niedrig", "re:überschritten", "re:versuche es (später )?erneut"]
 
 oddsportal:
   seite: oddsportal.com

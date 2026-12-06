@@ -76,7 +76,7 @@ async def test_kompletter_spieltag_im_probelauf(cfg, db, monkeypatch):
             app.bestaetigen([w["id"]], probelauf=True, haken=True)
             for _ in range(200):
                 await asyncio.sleep(0.2)
-                if db.wette(w["id"])["status"] not in ("bestaetigt", "laeuft"):
+                if db.wette(w["id"])["status"] not in ("bestaetigt", "laeuft", "vorbereitung", "uebermittlung"):
                     break
             ergebnisse.append((db.wette(w["id"]), szenarien["aktuell"].platziert))
         await browser.close()
