@@ -119,7 +119,8 @@ CREATE TABLE IF NOT EXISTS wetten (
     bestaetigt_um TEXT,
     ergebnis TEXT,
     gewinn REAL,
-    clv REAL
+    clv REAL,
+    automatisch INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_wetten_spiel ON wetten(spiel_id, status);
 CREATE TABLE IF NOT EXISTS protokoll (
@@ -160,6 +161,13 @@ class DB:
         self.con.execute("PRAGMA journal_mode=WAL")
         self.con.execute("PRAGMA foreign_keys=ON")
         self.con.executescript(SCHEMA)
+        self._migrieren()
+
+    def _migrieren(self) -> None:
+        """Spalten nachrüsten, die ältere Datenbanken noch nicht haben."""
+        spalten = {r["name"] for r in self.con.execute("PRAGMA table_info(wetten)")}
+        if "automatisch" not in spalten:
+            self.con.execute("ALTER TABLE wetten ADD COLUMN automatisch INTEGER NOT NULL DEFAULT 0")
 
     # -- Grundfunktionen ---------------------------------------------------
     def ausfuehren(self, sql: str, params: Iterable[Any] = ()) -> int:

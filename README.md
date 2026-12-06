@@ -13,6 +13,7 @@ Umgesetzt nach dem Bauauftrag [`master.md`](master.md) („Wettsyndikat – Mast
 - **Daten mit Quelle und Uhrzeit:** FotMob (Tabelle, Form, xG, Verletzte, Aufstellungen), Oddsportal (Referenzquote) und Tipico (Wettquote).
 - **Konsens, Edge, Mindestquote und Ampel** mit den Regeln E/R/S/G/Q/A/L, vollständig im Code berechnet.
 - **Tipico-Ausführung in 10 Schritten** mit harten Sperren im Code: Limits, eine Wette pro Spiel, Mindestquote, Abbruch bei Captcha, Login oder unbekanntem Dialog. **Probelauf** beim ersten Start an.
+- **Autopilot (optional):** läuft ohne Klick, auch wenn niemand am PC sitzt. Er lädt den Spieltag selbst, analysiert 45 Minuten vor Anpfiff (dann sind die Aufstellungen da) und setzt danach 1 € bei Tipico, mit allen harten Sperren.
 - **Weboberfläche** mit sieben Bildschirmen, Live-Denken der Analysten und einem **NOT-AUS** auf jedem Bildschirm.
 - **Logbuch** mit Schattenwetten, Schlussquote und CLV, CSV-Export und Auswertung (Brier-Score, Debatten-, Filter- und Übersteuert-Check).
 
@@ -26,6 +27,9 @@ chrome_starten.bat        :: eigenes Chrome-Profil, darin bei tipico.de einlogge
 
 :: jedes Mal
 start.bat                 :: öffnet die Weboberfläche unter http://127.0.0.1:8765
+
+:: optional: ohne Sie am PC
+autostart_einrichten.bat  :: startet Chrome + App nach jeder Windows-Anmeldung unsichtbar
 ```
 
 Tests: `tests_starten.bat` oder `.venv\Scripts\python -m pytest`.
@@ -56,6 +60,7 @@ Nicht im Repository (bleibt lokal): `daten/` mit Datenbank, Screenshots und Prot
 7. [Ampel und Regeln](#7-ampel-und-regeln)
 8. [NOT-AUS](#8-not-aus)
 9. [Probelauf ausschalten und erste echte Wette](#9-probelauf-ausschalten-und-erste-echte-wette)
+    - [Autopilot: alles selbstständig](#autopilot-alles-selbstständig)
 10. [Einstellungen und Konfigurationsdateien](#10-einstellungen-und-konfigurationsdateien)
 11. [Wenn sich eine Webseite ändert](#11-wenn-sich-eine-webseite-ändert)
 12. [Offizielle API statt Browser](#12-offizielle-api-statt-browser)
@@ -236,6 +241,31 @@ Gehen Sie in dieser Reihenfolge vor:
 
 ---
 
+### Autopilot: alles selbstständig
+
+Mit dem Autopilot arbeitet die App ohne Klick, auch wenn Sie nicht am PC sitzen:
+
+1. **Spieltag laden:** einmal am Tag automatisch (bei Fehlern erneut nach 15 Minuten).
+2. **Analyse:** 45 Minuten vor Anpfiff, denn dann zeigt FotMob die offiziellen Aufstellungen. Wegen der kurzen Zeit nutzt die App den Kaltstart-Ablauf (Runde 1+4 mit den Aufstellungen, dann Runde 2+3).
+3. **Setzen:** direkt nach der Analyse **1 €** bei Tipico.
+   - Modus „Jedes analysierte Spiel“: auf den Tipp mit dem größten Edge (bei Grün die Empfehlung). Ist die Ampel nicht grün, wird die Wette als „Übersteuert“ geloggt.
+   - Modus „Nur grüne Spiele“: nur bei grüner Ampel.
+   - Mindestquote: die Tipico-Quote nach der Analyse minus 2 %.
+
+**Was weiter gilt:** alle harten Sperren (Maximaleinsatz 2 €, Tageseinsatz 8 €, Stopp bei 6 € Tagesverlust bzw. 15 € Wochenverlust, eine Wette pro Spiel, Anpfiff mehr als 5 Minuten entfernt) und alle Abbruchgründe bei Tipico (Login-Seite, Captcha, Abweichung, Quote gefallen). Fehlt ein Modell, gibt es keinen Konsens und keine Wette. Ist der **Probelauf** an, füllt der Autopilot den Wettschein nur aus. Mehr als 8 Spiele am Tag werden wegen des Tageseinsatzes nicht gesetzt, solange Sie die Grenze nicht erhöhen.
+
+**Einschalten:** Einstellungen → Autopilot → Haken „Autopilot an“ → Speichern. Die App fragt zusätzlich nach. Für echtes Geld muss außerdem der Probelauf aus sein.
+
+**Damit es ohne Sie läuft:**
+- `autostart_einrichten.bat` einmal ausführen. Nach jeder Windows-Anmeldung starten dann der Wettsyndikat-Chrome und die App unsichtbar. Entfernen: `autostart_entfernen.bat`.
+- Windows-Energieoptionen: Energiesparmodus und Ruhezustand auf **„Nie“** stellen, sonst schläft der PC ein.
+- Im Wettsyndikat-Chrome bei tipico.de mit **„Angemeldet bleiben“** einloggen. Tipico meldet Sitzungen sonst nach einiger Zeit ab, und die App gibt nie selbst ein Passwort ein. Ist der Login weg, setzt der Autopilot nicht, und unter Ausführung steht „Bitte bei tipico.de neu einloggen“.
+- Die Abos bzw. Logins von Claude, ChatGPT und Gemini müssen gültig sein (Start → „KI-Status prüfen“).
+
+Was der Autopilot getan hat, steht unter **Ausführung** (Kennzeichen „Autopilot“), im **Logbuch** und auf dem Start-Bildschirm („Zuletzt: …“). Der **NOT-AUS** stoppt auch den Autopilot.
+
+---
+
 ## 10. Einstellungen und Konfigurationsdateien
 
 Grenzwerte ändern Sie am einfachsten unter **Einstellungen**. **Änderungen nach oben** (zum Beispiel mehr Einsatz, niedrigerer Mindest-Edge oder Probelauf aus) verlangen eine zusätzliche Bestätigung.
@@ -253,6 +283,7 @@ Grenzwerte ändern Sie am einfachsten unter **Einstellungen**. **Änderungen nac
 | Wettfenster | 60 bis 5 Minuten vor Anpfiff | Zeitraum für „im Wettfenster“ |
 | Probelauf | an | beim ersten Start an |
 | Gewichte | je 1/3 | Gewichte der Modelle im Konsens; ab 50 ausgewerteten Spielen schlägt die App höchstens monatlich neue vor |
+| Autopilot | aus · alle Spiele · 1 € · 45 Min. vor Anpfiff | läuft ohne Klick (siehe Abschnitt 9) |
 | Adapter | Lokaler Login | pro Modell lokaler Login (KI-Brücke), Browser oder offizielle API |
 
 Alle Texte und Werte liegen im Ordner **`config`** und lassen sich mit einem Texteditor (zum Beispiel Notepad++) ändern. Danach die App neu starten.
@@ -341,6 +372,7 @@ Jede Aufgabe (`analyse`, `kritik`) hat ein Zod-Schema (`bridge/schemas.mjs`), da
 ```
 tipico\
 ├─ start.bat · installieren.bat · chrome_starten.bat · tests_starten.bat
+├─ autostart_einrichten.bat · autostart_entfernen.bat · autostart.vbs
 ├─ bridge\           KI-Brücke (server.mjs, chatgpt.mjs, gemini.mjs, schemas.mjs)
 ├─ config\           einstellungen.yaml · prompts.yaml · selektoren.yaml · teams.yaml
 ├─ wettsyndikat\     Programmcode
@@ -350,6 +382,7 @@ tipico\
 │  ├─ sperren.py     harte Sperren
 │  ├─ analyse.py     Runden 1–4, Kaltstart, Advocatus Diaboli
 │  ├─ zeitplan.py    Aufstellungen, Wettfenster, Schlussquote, Ergebnis
+│  ├─ autopilot.py   Spieltag laden, Analyse 45 Min. vor Anpfiff, automatisch setzen
 │  ├─ ki.py          Client der KI-Brücke (Start, Status, Aufträge)
 │  ├─ adapter\       Claude/GPT/Gemini: lokal (Brücke), Browser oder API
 │  ├─ daten\         FotMob, Oddsportal, Datenpaket

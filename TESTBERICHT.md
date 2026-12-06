@@ -1,6 +1,6 @@
 # Testbericht – Wettsyndikat v1.0
 
-**Datum:** 06.12.2026 · **Umgebung:** Windows 11, Python 3.12, Google Chrome (headless für die Tests) · **Ergebnis:** **91 von 91 automatischen Tests bestanden** (Laufzeit ca. 5 Minuten, `tests_starten.bat`).
+**Datum:** 06.12.2026 · **Umgebung:** Windows 11, Python 3.12, Google Chrome (headless für die Tests) · **Ergebnis:** **101 von 101 automatischen Tests bestanden** (Laufzeit ca. 5 Minuten, `tests_starten.bat`).
 
 Die Abnahmetests 1–5 laufen automatisch. Abnahmetest 4 lief zusätzlich live gegen die echten Seiten FotMob, Oddsportal und Tipico, allerdings ohne Login. Zwei Punkte kann nur der Nutzer selbst abschließen, weil sie seine eingeloggten Konten brauchen: den Probelauf mit eingeloggtem Tipico-Konto (Teil von Test 4) und die erste echte Wette (Test 6). Sie sind unten als **offen** markiert.
 
@@ -126,6 +126,12 @@ Die Analysten laufen nicht mehr über die Chat-Webseiten, sondern über die loka
 | Echte Runde-1-Analyse Elversberg – Stuttgart (Datenpaket von FotMob/Oddsportal/Tipico) | alle drei **gültiger Datenblock** nach harter Prüfung ✓: Claude (claude-opus-5-5 · high, 17 s, Denktext live), ChatGPT (gpt-6.2-sol · medium, 14 s), Gemini (gemini-4-neon · medium, 40 s); alle drei beim fairen Markt, ohne Anpassung → „keine Wette“ |
 
 Wichtig: Gemini hatte im Browser-Modus die Analyse abgelehnt („Ich kann dabei nicht helfen“). Über die Antigravity-CLI liefert es gültige Analysen.
+
+## Autopilot (ohne Klick) – ✅
+
+`tests/test_12_autopilot.py`, 9 Tests: Der Spieltag wird einmal am Tag selbst geladen. Die Analyse startet erst 45 Minuten vor Anpfiff (60 Minuten: noch nicht; 8 Minuten: zu spät). Auf jedes analysierte Spiel geht 1 € auf den besten Tipp, mit einer Mindestquote 2 % unter der Tipico-Quote; es gibt keine zweite Wette aufs selbe Spiel. Ein rotes Spiel wird gesetzt und als „Übersteuert“ markiert. Im Modus „nur grün“ wird es nicht gesetzt. Die harte Sperre beim Tageseinsatz gilt auch für den Autopilot. Ohne Konsens gibt es keine Wette. Ist der Autopilot aus, passiert nichts. Das Einschalten verlangt eine Zusatzbestätigung, und ein Einsatz über dem Maximaleinsatz wird abgelehnt. Außerdem geprüft: Der unsichtbare Start (`pythonw`, `--ohne-browser`) für den Autostart antwortet.
+
+**Live mit eingeloggtem Tipico-Konto:** Probelauf Elversberg – Stuttgart erfolgreich (Wettschein ausgefüllt und geprüft, nichts platziert). Danach behoben: Der Platzieren-Knopf heißt eingeloggt „1,00 € Wette abgeben“; die Tipico-Gebühr (derzeit 0,00 €) wird geprüft; die App-Tabs laufen in Desktop-Breite, mit Rückfall für die mobile Ansicht.
 
 ## Live-Lauf im Browser-Modus mit eingeloggtem Chrome (vor dem Umbau)
 

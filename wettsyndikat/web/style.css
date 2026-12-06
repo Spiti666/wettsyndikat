@@ -36,6 +36,7 @@ h3 { font-size: 14px; margin: 14px 0 6px; color: var(--leise); text-transform: u
         background: var(--kopf); color: #fff; flex-wrap: wrap; }
 .marke { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
 .logo { color: #7ea2ff; }
+.flag.auto { background: #43c590; color: #062318; }
 .flag { background: #f0b43c; color: #241800; font-size: 11px; padding: 2px 7px; border-radius: 99px; letter-spacing: .06em; }
 nav { display: flex; gap: 2px; flex-wrap: wrap; flex: 1; }
 nav a { color: #c8cfdc; text-decoration: none; padding: 6px 10px; border-radius: 7px; }

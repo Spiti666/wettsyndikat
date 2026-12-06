@@ -48,6 +48,15 @@ ablauf:
 
 probelauf: true                  # [PROBELAUF] an: alles bis zum ausgefüllten Wettschein, kein Klick auf „Wette platzieren"
 
+# Autopilot: arbeitet ohne Klick, auch wenn niemand am PC sitzt (Spieltag laden, analysieren, setzen).
+# Alle harten Sperren (grenzen.*) und der Probelauf-Schalter gelten unverändert.
+autopilot:
+  aktiv: false                   # einschalten in der Oberfläche (Einstellungen → Autopilot)
+  modus: alle                    # alle = auf jedes analysierte Spiel den besten Tipp | gruen = nur grüne Ampel
+  einsatz: 1.00                  # Einsatz je automatischer Wette (höchstens grenzen.max_einsatz)
+  analyse_minuten_vor_anpfiff: 45  # dann sind die offiziellen Aufstellungen da (Kaltstart-Ablauf)
+  mindestquote_toleranz: 0.02    # Mindestquote = Tipico-Quote nach der Analyse minus 2 %
+
 # Wettsteuer: Laut Vergleichsseiten trägt Tipico die Steuer derzeit selbst (0).
 # Zieht Tipico sie doch ab, hier z. B. 0.053 eintragen – die App rechnet sie
 # dann aus dem Edge heraus. Erkennt die App am Wettschein einen Steuerabzug,

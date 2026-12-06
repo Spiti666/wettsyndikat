@@ -23,6 +23,7 @@ from .notaus import NotAus
 from .sperren import SperreVerletzt, limit_status, pruefe_bestaetigung, pruefe_einsatz, pruefe_wette
 from .teams import TeamZuordnung
 from .tipico.ausfuehrung import TipicoAusfuehrung
+from .autopilot import Autopilot
 from .zeitplan import Zeitplan
 
 log = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ class App:
         self.analyse = Analyse(self.cfg, self.db, self.chrome, self.notaus, self.fotmob, self.oddsportal, self.tipico,
                                self.teams)
         self.zeitplan = Zeitplan(self)
+        self.autopilot = Autopilot(self)
         self.bruecke = ki.bruecke(self.cfg)
         self.ki_status: dict = {"laeuft": False, "fehler": "noch nicht geprüft", "anbieter": {}}
         self._laufende_wetten: set[int] = set()
@@ -126,6 +128,10 @@ class App:
             "spieltag": self.db.zustand("spieltag"),
             "adapter": {m: self.cfg.e(f"adapter.{m}") for m in MODELLE},
             "ki": self._ki_uebersicht(),
+            "autopilot": {"aktiv": self.autopilot.aktiv, "modus": self.cfg.e("autopilot.modus"),
+                          "einsatz": self.cfg.e("autopilot.einsatz"),
+                          "analyse_minuten": self.cfg.e("autopilot.analyse_minuten_vor_anpfiff"),
+                          "letzte_meldung": self.autopilot.letzte_meldung},
         }
 
     def _ki_uebersicht(self) -> dict:

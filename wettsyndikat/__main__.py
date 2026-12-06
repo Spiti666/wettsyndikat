@@ -17,6 +17,11 @@ from .config import DATEN_DIR, Konfig
 
 def main() -> None:
     DATEN_DIR.mkdir(parents=True, exist_ok=True)
+    # Unsichtbarer Start (pythonw, Autostart): keine Konsole -> Ausgaben in die Protokolldatei umleiten
+    if sys.stdout is None or sys.stderr is None:
+        ausgabe = open(DATEN_DIR / "konsole.log", "a", encoding="utf-8")
+        sys.stdout = sys.stdout or ausgabe
+        sys.stderr = sys.stderr or ausgabe
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -40,7 +45,8 @@ def main() -> None:
     print("  Wettsyndikat läuft.  Oberfläche:", url)
     print("  Zum Beenden dieses Fenster schließen oder Strg+C drücken.")
     print("=" * 64)
-    if cfg.e("server.browser_oeffnen", True):
+    # --ohne-browser: für den Autostart (die Oberfläche öffnet sich dann nicht von selbst)
+    if cfg.e("server.browser_oeffnen", True) and "--ohne-browser" not in sys.argv:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
 
     server = uvicorn.Server(uvicorn.Config(api, host=host, port=port, log_level="warning"))

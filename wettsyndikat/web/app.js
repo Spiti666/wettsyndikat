@@ -107,6 +107,7 @@ async function statusLaden() {
   STATUS = r.daten;
   $("#notaus-band").hidden = !STATUS.notaus.aktiv;
   $("#probelauf-flag").hidden = !STATUS.probelauf;
+  $("#autopilot-flag").hidden = !(STATUS.autopilot && STATUS.autopilot.aktiv);
   const z = $("#zettel-zahl");
   z.hidden = !STATUS.wettzettel; z.textContent = STATUS.wettzettel;
   const a = $("#ausf-zahl");
@@ -216,6 +217,14 @@ async function renderStart() {
         <tr><td>Verbleibend bis Wochenverlustlimit</td><td class="zahl">${euro(L.wochenverlust_rest)} <span class="leise">von ${euro(L.wochenverlustlimit)}</span></td></tr>
       </table>
       ${L.gesperrt ? `<div class="rotbox">${esc(L.grund)}</div>` : ""}
+    </div>
+    <div class="karte">
+      <h2>Autopilot</h2>
+      <p><span class="status-punkt ${s.autopilot.aktiv ? "ok" : "nein"}"></span><strong>${s.autopilot.aktiv ? "AN" : "AUS"}</strong>
+        ${s.autopilot.aktiv ? `– setzt automatisch ${euro(s.autopilot.einsatz)} ${s.autopilot.modus === "alle" ? "auf jedes analysierte Spiel (bester Tipp)" : "nur auf grüne Spiele"},
+        Analyse ${esc(s.autopilot.analyse_minuten)} Min. vor Anpfiff${s.probelauf ? " – <strong>Probelauf ist an</strong>: Wettschein wird nur ausgefüllt" : ""}` : "– Analysen und Wetten nur von Hand"}</p>
+      ${s.autopilot.letzte_meldung ? `<div class="klein leise">Zuletzt: ${esc(s.autopilot.letzte_meldung)}</div>` : ""}
+      <p class="klein leise">Ein- und ausschalten unter <a href="#/einstellungen">Einstellungen → Autopilot</a>. Der PC, die App und der Wettsyndikat-Chrome (bei Tipico eingeloggt) müssen laufen.</p>
     </div>
     <div class="karte">
       <h2>Spieltag laden</h2>
@@ -560,7 +569,7 @@ async function renderAusfuehrung() {
       <button class="btn klein" data-ua="${w.id}" data-p="1">war platziert</button><button class="btn klein" data-ua="${w.id}" data-p="0">nicht platziert</button></div></div>`;
     return `<div class="karte abstand">
       <div class="zeile zwischen"><div><strong>#${w.id} · ${esc(w.spiel.heim)} – ${esc(w.spiel.auswaerts)}</strong> <span class="leise klein">${esc(w.spiel.anpfiff_text)}</span>
-        ${w.probelauf ? `<span class="pille gelb">Probelauf</span>` : `<span class="pille">echt</span>`} ${w.uebersteuert ? `<span class="pille rot">Übersteuert</span>` : ""}</div>
+        ${w.probelauf ? `<span class="pille gelb">Probelauf</span>` : `<span class="pille">echt</span>`} ${w.automatisch ? `<span class="pille gruen">Autopilot</span>` : ""} ${w.uebersteuert ? `<span class="pille rot">Übersteuert</span>` : ""}</div>
         <div>${statusPille(w.status)}${w.laeuft_jetzt ? " <span class='leise klein'>…</span>" : ""}</div></div>
       <div class="klein">${esc(TIPP[w.tipp])} (${w.tipp}) · Einsatz ${euro(w.einsatz)} · Mindestquote ${quote(w.mindestquote)}
         · gelesene Quote ${quote(w.quote_gelesen)} · <strong>erhaltene Quote ${quote(w.quote_erhalten)}</strong>
@@ -719,6 +728,19 @@ async function renderEinstellungen() {
       <div class="karte"><h2>Probelauf</h2>
         <label class="check"><input type="checkbox" id="f-probelauf" ${W.probelauf ? "checked" : ""}> Probelauf an (kein Klick auf „Wette platzieren“)</label>
         <p class="klein leise">Beim ersten Start an. Ausschalten nur bewusst – die App fragt zusätzlich nach.</p></div>
+      <div class="karte"><h2>Autopilot</h2>
+        <label class="check"><input type="checkbox" data-pfad="autopilot.aktiv" data-alt="${W.autopilot.aktiv}" ${W.autopilot.aktiv ? "checked" : ""}> Autopilot an – arbeitet ohne Klick</label>
+        <div class="einst-gruppe abstand">
+          <label>Worauf setzen</label><select data-pfad="autopilot.modus" data-alt="${esc(W.autopilot.modus)}">
+            <option value="alle" ${W.autopilot.modus === "alle" ? "selected" : ""}>Jedes analysierte Spiel (bester Tipp)</option>
+            <option value="gruen" ${W.autopilot.modus === "gruen" ? "selected" : ""}>Nur grüne Spiele</option></select>
+          <label>Einsatz je Wette (€)</label><input type="number" step="0.10" data-pfad="autopilot.einsatz" data-alt="${W.autopilot.einsatz}" value="${W.autopilot.einsatz}">
+          <label>Analyse starten (Minuten vor Anpfiff)</label><input type="number" step="1" data-pfad="autopilot.analyse_minuten_vor_anpfiff" data-alt="${W.autopilot.analyse_minuten_vor_anpfiff}" value="${W.autopilot.analyse_minuten_vor_anpfiff}">
+          <label>Toleranz Mindestquote (%)</label><input type="number" step="any" data-pfad="autopilot.mindestquote_toleranz" data-art="pct" data-alt="${+(W.autopilot.mindestquote_toleranz * 100).toFixed(4)}" value="${+(W.autopilot.mindestquote_toleranz * 100).toFixed(4)}">
+        </div>
+        <p class="klein leise">Der Autopilot lädt den Spieltag selbst, startet die Analyse vor Anpfiff (dann sind die Aufstellungen da) und setzt danach den Einsatz bei Tipico.
+        Alle harten Sperren gelten: Maximaleinsatz, Tageseinsatz, Tages-/Wochenverlustlimit, eine Wette pro Spiel. Ist der Probelauf an, wird nur der Wettschein ausgefüllt.
+        Tipico muss im Wettsyndikat-Chrome eingeloggt bleiben – die App gibt nie selbst ein Passwort ein.</p></div>
       ${gruppen}
       <div class="karte"><h2>Gewichte im Konsens</h2><div class="einst-gruppe">
         ${MODELLE.map((m) => `<label>${m}</label><input type="number" step="0.001" data-pfad="konsens.gewichte.${m}" data-alt="${W.konsens.gewichte[m]}" value="${W.konsens.gewichte[m]}">`).join("")}</div>
@@ -775,6 +797,7 @@ async function einstellungenSpeichern(bestaetigt) {
     const pro = r.daten.lockerungen.some((l) => l.feld === "probelauf");
     modal(`<h2>Zusätzliche Bestätigung</h2><p>Diese Änderungen lockern Grenzwerte:</p><ul>${liste}</ul>
       ${pro ? `<div class="rotbox"><strong>Probelauf aus:</strong> Danach platziert die App bestätigte Wetten wirklich bei Tipico – mit echtem Geld.</div>` : ""}
+      ${r.daten.lockerungen.some((l) => l.feld.startsWith("autopilot")) ? `<div class="rotbox"><strong>Autopilot:</strong> Die App analysiert und setzt dann selbstständig, ohne dass Sie etwas bestätigen.</div>` : ""}
       <label class="check"><input type="checkbox" id="lock-ok"> Ich habe das verstanden und will diese Grenzen lockern.</label>
       <div class="zeile abstand"><button class="btn gefahr" id="lock-ja" disabled>Speichern</button><button class="btn" id="lock-nein">Abbrechen</button></div>`);
     $("#lock-ok").onchange = (e) => ($("#lock-ja").disabled = !e.target.checked);

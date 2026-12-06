@@ -110,6 +110,12 @@ class Zeitplan:
                 await self.ergebnis(s)
 
         await self.wettfenster()
+        try:
+            await self.app.autopilot.takt()
+        except (NotAusAktiv, asyncio.CancelledError):
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Fehler im Autopilot")
 
     async def schlussquote(self, s: dict) -> None:
         try:

@@ -34,6 +34,8 @@ LOCKERER_WENN_HOEHER = {
     "regeln.max_pp_pro_grund",
     "regeln.max_pp_vom_markt",
     "regeln.toleranz_markt_pp",
+    "autopilot.einsatz",
+    "autopilot.mindestquote_toleranz",
     "regeln.summen_toleranz",
     "wettfenster.start_minuten_vor_anpfiff",
 }
@@ -63,6 +65,11 @@ EDITIERBAR: dict[str, type] = {
     "api_modelle.Gemini": str,
     "api_modelle.websuche": bool,
     "chrome.cdp_url": str,
+    "autopilot.aktiv": bool,
+    "autopilot.modus": str,
+    "autopilot.einsatz": float,
+    "autopilot.analyse_minuten_vor_anpfiff": float,
+    "autopilot.mindestquote_toleranz": float,
     **{f"ki.{m}.{f}": str for m in ("Claude", "GPT", "Gemini") for f in ("modell", "effort")},
 }
 
@@ -153,6 +160,14 @@ class Konfig:
                 if bool(alt) and not bool(neu):
                     aus.append({"feld": pfad, "alt": alt, "neu": neu})
                 continue
+            if pfad == "autopilot.aktiv":
+                if not bool(alt) and bool(neu):
+                    aus.append({"feld": pfad, "alt": alt, "neu": neu})
+                continue
+            if pfad == "autopilot.modus":
+                if alt == "gruen" and neu == "alle":
+                    aus.append({"feld": pfad, "alt": alt, "neu": neu})
+                continue
             try:
                 a, n = float(alt), float(neu)
             except (TypeError, ValueError):
@@ -187,6 +202,8 @@ class Konfig:
                     raise ValueError(f"{pfad}: nur 'lokal', 'browser' oder 'api'")
                 if pfad.endswith(".effort") and v not in ("low", "medium", "high", "xhigh", "max"):
                     raise ValueError(f"{pfad}: nur low, medium, high, xhigh oder max")
+                if pfad == "autopilot.modus" and v not in ("alle", "gruen"):
+                    raise ValueError("autopilot.modus: nur 'alle' oder 'gruen'")
                 if pfad.endswith(".modell") and not v:
                     raise ValueError(f"{pfad}: Modellname fehlt")
                 sauber[pfad] = v
@@ -195,6 +212,8 @@ class Konfig:
             return sauber.get(p, self.e(p))
         if float(nach("grenzen.standardeinsatz")) > float(nach("grenzen.max_einsatz")):
             raise ValueError("Standardeinsatz darf nicht über dem Maximaleinsatz liegen")
+        if float(nach("autopilot.einsatz")) > float(nach("grenzen.max_einsatz")):
+            raise ValueError("Autopilot-Einsatz darf nicht über dem Maximaleinsatz liegen")
         if float(nach("grenzen.max_einsatz")) > float(nach("grenzen.max_tageseinsatz")):
             raise ValueError("Maximaleinsatz darf nicht über dem Tageseinsatz liegen")
         if float(nach("regeln.quote_min")) >= float(nach("regeln.quote_max")):
