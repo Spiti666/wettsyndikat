@@ -124,6 +124,22 @@ class Chrome:
     def offene_tabs(self) -> int:
         return len([p for p in self._eigene if not p.is_closed()])
 
+    async def browser_schliessen(self) -> bool:
+        """NOT-AUS: das Wettsyndikat-Chrome (eigenes Profil am Debug-Port) schließen.
+        Das normale Chrome des Nutzers ist ein anderer Prozess und bleibt offen."""
+        if not self.verbunden and not await self.verbinden():
+            return False
+        try:
+            cdp = await self.browser.new_browser_cdp_session()
+            await cdp.send("Browser.close")
+            return True
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Chrome ließ sich nicht schließen: %r", ex)
+            return False
+        finally:
+            self.browser = None
+            self.context = None
+
     async def trennen(self) -> None:
         await self.alle_eigenen_schliessen()
         try:

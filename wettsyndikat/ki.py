@@ -97,6 +97,16 @@ class Bruecke:
         if self._proc is not None and self._proc.poll() is None:
             self._proc.terminate()
 
+    async def beenden(self) -> None:
+        """NOT-AUS: Brücke beenden – auch wenn sie nicht von dieser App gestartet wurde."""
+        try:
+            async with connect(self.url, open_timeout=2, close_timeout=0.5) as ws:
+                await ws.send(json.dumps({"id": uuid.uuid4().hex, "op": "beenden"}))
+                await asyncio.wait_for(ws.recv(), timeout=3)
+        except Exception:  # noqa: BLE001
+            pass
+        self.stoppen()
+
     async def status(self) -> dict:
         """Brücke + Login je Anbieter (keine Fenster, keine Tabs)."""
         if not await self.laeuft():

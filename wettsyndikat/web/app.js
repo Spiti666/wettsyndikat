@@ -817,6 +817,13 @@ $("#notaus").onclick = async () => {
   b.disabled = true;
   const r = await api("POST", "/api/notaus");
   b.disabled = false;
+  if (r.ok && r.daten.geschlossen) {
+    clearInterval(taktTimer);
+    modal(`<h2>NOT-AUS – alles geschlossen</h2>
+      <div class="rotbox">Alle Analysen und Wetten sind gestoppt. Der Autopilot ist ausgeschaltet, die KI-Brücke beendet${r.daten.chrome_geschlossen ? ", das Wettsyndikat-Chrome geschlossen" : ""}, und die App beendet sich jetzt.</div>
+      <p>Neu starten: <strong>chrome_starten.bat</strong> und <strong>start.bat</strong> im App-Ordner doppelklicken.</p>`);
+    return;
+  }
   toast(r.ok ? `NOT-AUS: ${r.daten.gestoppt} Aufgaben gestoppt, App-Tabs geschlossen` : "NOT-AUS konnte die App nicht erreichen!", !r.ok);
   await statusLaden();
   render(true);
@@ -827,7 +834,7 @@ $("#freigeben").onclick = async () => {
   await statusLaden();
   render(true);
 };
-$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" && !$("#erst-ok")) modalZu(); });
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" && !$("#erst-ok") && !$("#modal-inhalt").textContent.includes("alles geschlossen")) modalZu(); });
 window.addEventListener("hashchange", () => render());
 statusLaden().then(() => render());
-setInterval(takt, 3000);
+const taktTimer = setInterval(takt, 3000);

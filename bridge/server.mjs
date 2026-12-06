@@ -178,6 +178,12 @@ wss.on("connection", (ws, req) => {
     try {
       const body = JSON.parse(raw.toString());
       id = body.id ?? null;
+      if (body.op === "beenden") {                     // NOT-AUS: Brücke samt laufender KI-Programme beenden
+        ws.send(JSON.stringify({ id, ok: true }));
+        for (const c of wss.clients) c.terminate();      // offene Aufträge abbrechen (beendet codex/agy/Claude)
+        setTimeout(() => process.exit(0), 300);
+        return;
+      }
       if (body.op === "status") {
         const [chatgpt, gemini] = await Promise.all([chatgptLogin(), geminiLogin()]);
         ws.send(JSON.stringify({ id, ok: true, status: { claude: claudeLast, chatgpt, gemini } }));

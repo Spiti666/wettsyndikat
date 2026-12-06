@@ -147,3 +147,26 @@ async def test_manuelle_probelaeufe_blockieren_den_autopiloten_nicht(app, db):
                   " VALUES('1','1',1.0,2.0,'probelauf_ok',1,?)", (jetzt_utc(),))
     await app.autopilot.takt()
     assert db.wert("SELECT COUNT(*) FROM wetten WHERE spiel_id='1' AND automatisch=1") == 1
+
+
+async def test_notaus_schliesst_alles(cfg, db, monkeypatch):
+    """NOT-AUS: Autopilot aus, KI-Brücke beendet, Wettsyndikat-Chrome geschlossen, App beendet."""
+    import asyncio
+    cfg.speichern({"autopilot.aktiv": True, "notaus.alles_schliessen": True})
+    a = App(cfg, db)
+    ereignisse = []
+
+    async def bruecke_beenden():
+        ereignisse.append("bruecke")
+
+    async def chrome_schliessen():
+        ereignisse.append("chrome")
+        return True
+    monkeypatch.setattr(a.bruecke, "beenden", bruecke_beenden)
+    monkeypatch.setattr(a.chrome, "browser_schliessen", chrome_schliessen)
+    monkeypatch.setattr(a, "beenden", lambda: ereignisse.append("app"))
+    aus = await a.not_aus()
+    assert aus["geschlossen"] is True and aus["chrome_geschlossen"] is True
+    assert cfg.e("autopilot.aktiv") is False
+    await asyncio.sleep(1.2)                       # App beendet sich kurz nach der Antwort
+    assert ereignisse == ["bruecke", "chrome", "app"]

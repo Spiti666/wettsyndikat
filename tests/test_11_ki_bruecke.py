@@ -69,7 +69,8 @@ class FakeBruecke:
 @pytest.fixture
 async def fake(cfg):
     port = freier_port()
-    cfg.speichern({"ki.bruecke_port": port})
+    cfg.speichern({"ki.bruecke_port": port, "ki.Claude.effort": "high", "ki.GPT.effort": "medium",
+                   "ki.Gemini.effort": "medium"})   # unabhängig von den eigenen Einstellungen
     _BRUECKEN.clear()
     fb = FakeBruecke()
     async with serve(fb.handler, "127.0.0.1", port):

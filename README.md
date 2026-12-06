@@ -225,7 +225,13 @@ Der rote Knopf stoppt **sofort**:
 - alle Zeitpläne (Aufstellungs-Prüfung, Wettfenster),
 - alle bestätigten, aber noch nicht ausgeführten Wetten (sie werden auf „nicht platziert“ gesetzt).
 
-Danach arbeitet die App erst wieder, wenn Sie auf **„Freigeben“** klicken. Abgebrochene Analysen und Wetten starten dabei **nicht** von selbst neu.
+Danach **schließt der NOT-AUS alles**:
+- Der **Autopilot** wird ausgeschaltet, damit nach einem Neustart nichts von selbst weitersetzt.
+- Die **KI-Brücke** wird beendet, samt aller laufenden KI-Programme (Claude, Codex, Antigravity).
+- Das **Wettsyndikat-Chrome** wird geschlossen. Ihr normales Chrome bleibt offen.
+- Die **App beendet sich**. Neu starten: `chrome_starten.bat` und `start.bat`.
+
+Wer stattdessen nur anhalten und mit **„Freigeben“** weitermachen möchte, stellt in `config/einstellungen.yaml` `notaus.alles_schliessen: false` ein (bzw. `notaus.chrome_schliessen: false`, um nur das Chrome offen zu lassen). Abgebrochene Analysen und Wetten starten nie von selbst neu.
 
 Wird der NOT-AUS gedrückt, nachdem der Klick auf „Wette platzieren“ schon erfolgt ist, setzt die App die Wette auf **„unklar“**. Sie prüfen dann in „Meine Wetten“, ob sie angenommen wurde. Die App setzt nie blind erneut.
 

@@ -530,7 +530,28 @@ class App:
             self.db.setze_spiel(s["id"], analyse_status="abgebrochen", hinweis="durch NOT-AUS gestoppt")
         self._laufende_wetten.clear()
         self.db.protokoll("notaus", f"NOT-AUS ausgelöst: {n} Aufgaben gestoppt, alle App-Tabs geschlossen", stufe="fehler")
-        return {"gestoppt": n}
+        aus = {"gestoppt": n, "geschlossen": False}
+        if self.cfg.e("notaus.alles_schliessen", True):
+            aus.update(await self.alles_schliessen())
+        return aus
+
+    async def alles_schliessen(self) -> dict:
+        """NOT-AUS, zweiter Teil: Autopilot aus, KI-Brücke, Wettsyndikat-Chrome und die App selbst beenden."""
+        if self.cfg.e("autopilot.aktiv"):
+            self.cfg.speichern({"autopilot.aktiv": False})        # nach dem Neustart setzt nichts von selbst
+        await self.bruecke.beenden()
+        chrome = False
+        if self.cfg.e("notaus.chrome_schliessen", True):
+            chrome = await self.chrome.browser_schliessen()
+        self.db.protokoll("notaus", "NOT-AUS: Autopilot aus, KI-Brücke beendet"
+                          + (", Wettsyndikat-Chrome geschlossen" if chrome else "") + ", App wird beendet", stufe="fehler")
+        asyncio.get_running_loop().call_later(1.0, self.beenden)
+        return {"geschlossen": True, "chrome_geschlossen": chrome}
+
+    def beenden(self) -> None:
+        """Beendet den App-Prozess (in Tests ersetzt)."""
+        import os
+        os._exit(0)
 
     def freigeben(self) -> None:
         self.notaus.freigeben()

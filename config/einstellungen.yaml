@@ -57,6 +57,11 @@ autopilot:
   analyse_minuten_vor_anpfiff: 45  # dann sind die offiziellen Aufstellungen da (Kaltstart-Ablauf)
   mindestquote_toleranz: 0.02    # Mindestquote = Tipico-Quote nach der Analyse minus 2 %
 
+# NOT-AUS: stoppt sofort alles (Analysen, Wetten, Zeitpläne, App-Tabs). Zusätzlich:
+notaus:
+  alles_schliessen: true         # Autopilot aus, KI-Brücke beenden, App beenden (Neustart mit start.bat)
+  chrome_schliessen: true        # auch das Wettsyndikat-Chrome schließen (das normale Chrome bleibt offen)
+
 # Wettsteuer: Laut Vergleichsseiten trägt Tipico die Steuer derzeit selbst (0).
 # Zieht Tipico sie doch ab, hier z. B. 0.053 eintragen – die App rechnet sie
 # dann aus dem Edge heraus. Erkennt die App am Wettschein einen Steuerabzug,
