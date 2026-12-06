@@ -204,7 +204,7 @@ tipico:
       name: "re:(wettschein-)?einstellungen"
   # Märkte, die in der Wettzeile NICHT stehen dürfen (nur 3-Weg / „Tipp“ erlaubt)
   fremde_maerkte: ["re:doppelte chance", "re:handicap", "re:über/unter", "re:halbzeit", "re:matchkombi", "re:treffen beide", "re:torschütze"]
-  # Markt und Tipp aus der Wettzeile, z. B. „Tipp: SV Elversberg“ (live geprüft) – Gruppe 1 = Tipp
+  # Markt und Tipp aus der Wettzeile, z. B. „Tipp: SV Elversberg“ – Gruppe 1 = Tipp (beim nächsten eingeloggten Probelauf bestätigen)
   auswahl_tipp_regex: '(?:tipp|3-?weg|endergebnis)\s*:\s*([^\n]+)'
   # zählt die Auswahlen auf dem Wettschein (genau 1 erlaubt)
   auswahl_eintrag:
