@@ -141,9 +141,9 @@ CREATE TABLE IF NOT EXISTS zustand (
 """
 
 # Status, die als „Wette auf dieses Spiel existiert" zählen (eine pro Spiel)
-AKTIVE_STATUS = ("bestaetigt", "wartet_fenster", "laeuft", "platziert", "unklar", "rueckfrage")
+AKTIVE_STATUS = ("bestaetigt", "wartet_fenster", "laeuft", "uebermittlung", "platziert", "unklar", "rueckfrage")
 # Status, deren Einsatz zum Tageseinsatz zählt
-EINSATZ_STATUS = ("bestaetigt", "wartet_fenster", "laeuft", "platziert", "unklar", "rueckfrage")
+EINSATZ_STATUS = ("bestaetigt", "wartet_fenster", "laeuft", "uebermittlung", "platziert", "unklar", "rueckfrage")
 
 
 def jetzt_utc() -> str:

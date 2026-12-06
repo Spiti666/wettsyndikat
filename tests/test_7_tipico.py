@@ -22,7 +22,10 @@ def neue_wette(db, *, tipp="1", einsatz=1.0, mindestquote=2.05, probelauf=1):
     )
 
 
-async def ausfuehren(cfg, db, szenario: TipicoSzenario, wette_id: int, notaus: NotAus | None = None, vorher=None):
+async def ausfuehren(cfg, db, szenario: TipicoSzenario, wette_id: int, notaus: NotAus | None = None, vorher=None,
+                     global_probelauf: bool | None = None):
+    # globaler Probelauf-Schalter: standardmäßig passend zur Wette (echte Wette -> Probelauf aus)
+    cfg.speichern({"probelauf": bool(db.wette(wette_id)["probelauf"]) if global_probelauf is None else global_probelauf})
     notaus = notaus or NotAus()
     async with MockChrome(cfg, notaus) as chrome:
         await chrome.context.route("https://sports.tipico.de/**", lambda r: tipico_route(r, szenario))
@@ -200,3 +203,154 @@ async def test_notaus_bricht_laufende_wett_aufgabe_ab(cfg, db, spiel, monkeypatc
     w = db.wette(wid)
     assert w["status"] == "nicht_platziert" and "NOT-AUS" in w["grund"]
     assert sz.platziert == []
+
+
+
+# ---------------------------------------------------------------------------------------------
+# Regressionstests: Probelauf zur Laufzeit und Schutz vor Doppelwetten nach einem Abbruch
+# (alle Platzierungen nur simuliert gegen die nachgebaute Tipico-Seite)
+
+async def test_probelauf_nach_der_bestaetigung_eingeschaltet(cfg, db, spiel):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"])
+    wid = neue_wette(db, probelauf=0)                         # echt bestätigt …
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid, global_probelauf=True)   # … dann Probelauf eingeschaltet
+    assert erg["status"] == "nicht_platziert" and "Probelauf" in erg["grund"]
+    assert sz.platziert == []
+
+
+async def test_probelauf_waehrend_des_ausfuellens_eingeschaltet(cfg, db, spiel, monkeypatch):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"])
+    wid = neue_wette(db, probelauf=0)
+    original = seite_modul.TipicoSeite.einsatz_eintragen
+
+    async def umschalten(self, einsatz):
+        cfg.speichern({"probelauf": True})                    # Nutzer schaltet den Probelauf ein
+        return await original(self, einsatz)
+    monkeypatch.setattr(seite_modul.TipicoSeite, "einsatz_eintragen", umschalten)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "nicht_platziert" and "Probelauf" in erg["grund"]
+    assert sz.platziert == []
+
+
+async def test_probelauf_wird_vor_annahme_der_quotenaenderung_geprueft(cfg, db, spiel, monkeypatch):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], quotenaenderung="2,12")
+    wid = neue_wette(db, mindestquote=2.08, probelauf=0)
+    original = seite_modul.TipicoSeite.quotenaenderung
+
+    async def umschalten(self, *a, **k):
+        cfg.speichern({"probelauf": True})                    # zwischen Klick und Annahme eingeschaltet
+        return await original(self, *a, **k)
+    monkeypatch.setattr(seite_modul.TipicoSeite, "quotenaenderung", umschalten)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "nicht_platziert" and "Annahme der geänderten Quote" in erg["grund"]
+    assert sz.platziert == []                                 # neue Quote wurde nicht angenommen
+
+
+async def test_abbruch_mitten_im_klick_ergibt_unklar_und_sperrt_das_spiel(cfg, db, spiel, monkeypatch):
+    from playwright.async_api import TimeoutError as PlaywrightTimeout
+    from wettsyndikat.sperren import SperreVerletzt, pruefe_wette
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"])
+    wid = neue_wette(db, probelauf=0)
+    status_beim_klick = []
+
+    async def klick_bricht_ab(self, mindestquote):
+        status_beim_klick.append(db.wette(wid)["status"])      # schon VOR dem Klick dauerhaft gespeichert?
+        self.vor_echter_aktion("Klick")
+        self.klick_begonnen = True
+        raise PlaywrightTimeout("Locator.click: Timeout 8000ms exceeded")
+    monkeypatch.setattr(seite_modul.TipicoSeite, "platzieren", klick_bricht_ab)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid)
+    assert status_beim_klick == ["uebermittlung"]
+    assert erg["status"] == "unklar" and "Wett-ID" in erg["grund"]
+    with pytest.raises(SperreVerletzt):                       # keine zweite Wette aufs selbe Spiel
+        pruefe_wette(db, cfg, spiel_id="1001", tipp="2", einsatz=1.0, mindestquote=2.0, probelauf=False)
+
+
+async def test_notaus_mitten_im_klick_ergibt_unklar(cfg, db, spiel, monkeypatch):
+    from wettsyndikat.notaus import NotAusAktiv
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"])
+    wid = neue_wette(db, probelauf=0)
+    notaus = NotAus()
+
+    async def klick_mit_notaus(self, mindestquote):
+        self.vor_echter_aktion("Klick")
+        self.klick_begonnen = True
+        await notaus.ausloesen("Test")
+        raise NotAusAktiv("NOT-AUS aktiv")
+    monkeypatch.setattr(seite_modul.TipicoSeite, "platzieren", klick_mit_notaus)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid, notaus=notaus)
+    assert erg["status"] == "unklar" and "NOT-AUS" in erg["grund"]
+
+
+async def test_eindeutige_ablehnung_wird_als_nicht_platziert_verbucht(cfg, db, spiel):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], ablehnung="Wette abgelehnt: Einsatz nicht möglich")
+    wid = neue_wette(db, probelauf=0)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "nicht_platziert" and "abgelehnt" in erg["grund"]
+    assert sz.platziert == []
+
+
+async def test_bestaetigung_ohne_wett_id_bleibt_unklar(cfg, db, spiel):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], ohne_wett_id=True)
+    wid = neue_wette(db, probelauf=0)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "unklar" and "ohne Wett-ID" in erg["grund"]
+
+
+async def test_eindeutig_bestaetigte_platzierung_mit_wett_id(cfg, db, spiel):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"])
+    wid = neue_wette(db, probelauf=0)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "platziert" and w["wett_id"] == "TIP-ABC12345" and w["grund"] is None
+    assert len(sz.platziert) == 1
+
+
+async def test_wiederherstellung_nach_neustart(cfg, db, spiel):
+    from wettsyndikat.app import App
+    from wettsyndikat.sperren import SperreVerletzt, pruefe_wette
+    wid_offen = neue_wette(db, probelauf=0)
+    db.setze_wette(wid_offen, status="uebermittlung")              # Absturz während der Übermittlung
+    spiel_anlegen(db, sid="2002", heim="Hertha BSC", gast="Hannover 96")
+    wid_vorher = db.ausfuehren("INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, status, probelauf, erstellt)"
+                               " VALUES('2002','1',1.0,2.0,'laeuft',0,?)", (jetzt_utc(),))
+    App(cfg, db).wiederherstellen()                                  # = Neustart der App
+    assert db.wette(wid_offen)["status"] == "unklar"
+    assert db.wette(wid_vorher)["status"] == "nicht_platziert"       # vor dem Klick abgebrochen
+    with pytest.raises(SperreVerletzt):
+        pruefe_wette(db, cfg, spiel_id="1001", tipp="1", einsatz=1.0, mindestquote=2.0, probelauf=False)
+
+
+async def _pruefe_unklar(cfg, db, sz, wid):
+    async with MockChrome(cfg, NotAus()) as chrome:
+        await chrome.context.route("https://sports.tipico.de/**", lambda r: tipico_route(r, sz))
+        ausf = TipicoAusfuehrung(cfg, db, chrome, NotAus(), TeamZuordnung(cfg))
+        return await ausf.pruefe_unklare(wid)
+
+
+async def test_unklar_wird_nur_ueber_die_wett_id_geklaert(cfg, db, spiel):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], platziert=[{"t": "1", "q": "2,10", "einsatz": "1,00"}])
+    wid = neue_wette(db, probelauf=0)
+    db.setze_wette(wid, status="unklar", wett_id="TIP-ABC12345")
+    erg = await _pruefe_unklar(cfg, db, sz, wid)
+    assert erg["geklaert"] is True and db.wette(wid)["status"] == "platziert"
+
+
+async def test_beide_teamnamen_reichen_nicht_als_nachweis(cfg, db, spiel):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], platziert=[{"t": "1", "q": "2,10", "einsatz": "1,00"}],
+                        meine_wetten_ohne_id=True)
+    wid = neue_wette(db, probelauf=0)
+    db.setze_wette(wid, status="unklar")                              # keine Wett-ID bekannt
+    erg = await _pruefe_unklar(cfg, db, sz, wid)
+    assert erg["geklaert"] is False and erg["teams"] is True and "reicht nicht" in erg["grund"]
+    assert db.wette(wid)["status"] == "unklar"
+
+
+
+async def test_langsame_bestaetigung_wird_nicht_als_quotenaenderung_missverstanden(cfg, db, spiel):
+    """Bis zur Bestätigung steht „Alle Quotenänderungen akzeptieren“ noch im Wettschein – das ist keine
+    Quotenänderung; die (simulierte) Wette muss als platziert verbucht werden, nicht als „Quote gefallen“."""
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], bestaetigung_verzoegert=True)
+    wid = neue_wette(db, probelauf=0)
+    erg, w, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "platziert", erg
+    assert w["wett_id"] == "TIP-ABC12345" and len(sz.platziert) == 1

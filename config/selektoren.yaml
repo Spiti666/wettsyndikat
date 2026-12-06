@@ -242,7 +242,7 @@ tipico:
     - "re:viel glück"
   wett_id_regex: "(?:wett-?id|wettschein-?(?:nr\\.?|nummer)|ticket-?(?:id|nr\\.?))\\s*[:#]?\\s*([A-Z0-9][A-Z0-9-]{5,})"
   steuer_texte: ["re:wettsteuer", "re:steuer\\s*[:(]", "re:abzüglich.*steuer"]
-  quotenaenderung_texte: ["re:quote (hat sich )?geändert", "re:quotenänderung"]
+  quotenaenderung_texte: ["re:quote (hat sich )?geändert", "re:quoten haben sich geändert", "re:neue quote"]   # nicht die feste Beschriftung „Alle Quotenänderungen akzeptieren“
   fehler_texte: ["re:fehler", "re:nicht möglich", "re:abgelehnt", "re:ungültig", "re:zu niedrig", "re:überschritten"]
 
 oddsportal:

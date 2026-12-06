@@ -6,7 +6,7 @@ const AUSG = ["1", "X", "2"];
 const TIPP = { "1": "Heimsieg", "X": "Unentschieden", "2": "Auswärtssieg" };
 const STATUS_TEXT = {
   entwurf: "auf dem Wettzettel", bestaetigt: "wartet", wartet_fenster: "wartet auf Wettfenster", laeuft: "läuft",
-  platziert: "platziert", nicht_platziert: "nicht platziert", probelauf_ok: "Probelauf ok", unklar: "unklar – prüfen!",
+  uebermittlung: "Übermittlung läuft", platziert: "platziert", nicht_platziert: "nicht platziert", probelauf_ok: "Probelauf ok", unklar: "unklar – prüfen!",
   rueckfrage: "Rückfrage", verworfen: "verworfen",
 };
 const ANALYSE_TEXT = {
@@ -593,7 +593,7 @@ async function renderAusfuehrung() {
   $$("[data-pr]").forEach((b) => (b.onclick = async () => {
     b.disabled = true; b.textContent = "prüfe …";
     const r2 = await aktion("POST", `/api/wette/${b.dataset.pr}/unklar_pruefen`);
-    if (r2.ok) toast(r2.daten.gefunden === true ? "In „Meine Wetten“ gefunden – bitte Quote und ID eintragen" : r2.daten.gefunden === false ? "Nicht in „Meine Wetten“ gefunden" : (r2.daten.grund || "Prüfung nicht möglich"), r2.daten.gefunden !== true);
+    if (r2.ok) toast(r2.daten.geklaert ? "Anhand der Wett-ID in „Meine Wetten“ bestätigt – als platziert verbucht" : (r2.daten.grund || "Prüfung nicht möglich"), !r2.daten.geklaert);
     render(true);
   }));
   $$("[data-ua]").forEach((b) => (b.onclick = async () => {

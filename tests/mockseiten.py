@@ -27,6 +27,10 @@ class TipicoSzenario:
     nur_zweitmannschaft: bool = False
     steuer: float = 0.0
     gebuehr: str = "0,00"                # tatsächliche Gebühr auf dem Wettschein
+    ablehnung: str | None = None         # Tipico lehnt beim Platzieren ab (Text auf dem Wettschein)
+    ohne_wett_id: bool = False           # Bestätigung ohne Wett-ID
+    meine_wetten_ohne_id: bool = False   # „Meine Wetten“ zeigt die Wette ohne Wett-ID
+    bestaetigung_verzoegert: bool = False  # Bestätigung erst nach 3,5 s (Wettschein bleibt so lange stehen)
     quotenaenderung: str | None = None   # neue Quote beim Platzieren
     platziert: list = field(default_factory=list)
     aufrufe: list = field(default_factory=list)
@@ -55,7 +59,8 @@ def _event(s: TipicoSzenario) -> str:
     t = zeit.lokal(zeit.parse(s.anpfiff))
     q1, qx, q2 = s.quoten
     szen = json.dumps({"steuer": s.steuer, "quotenaenderung": s.quotenaenderung, "heim": s.heim, "gast": s.gast,
-                       "gebuehr": s.gebuehr})
+                       "gebuehr": s.gebuehr, "ablehnung": s.ablehnung, "ohne_id": s.ohne_wett_id,
+                       "verzoegert": s.bestaetigung_verzoegert})
     return f"""
 <div><h1>{s.heim} – {s.gast}</h1><div>Fußball · Deutschland · Bundesliga</div><div>{t:%d.%m.%Y} {t:%H:%M}</div></div>
 {s.extra_html}
@@ -102,15 +107,19 @@ async function platzieren() {{
     m.querySelector('#akz').onclick = platzieren;
     return;
   }}
+  if (S.ablehnung) {{ document.getElementById('meldung').textContent = S.ablehnung; return; }}
   await fetch('/__platziert', {{method: 'POST', body: JSON.stringify({{t: auswahl.t, q: auswahl.q, einsatz: document.getElementById('einsatz').value}})}});
-  document.getElementById('schein').innerHTML = '<p>Deine Wette wurde erfolgreich platziert. Wett-ID: TIP-ABC12345</p>';
+  const fertig = () => {{ document.getElementById('schein').innerHTML = S.ohne_id ? '<p>Deine Wette wurde erfolgreich platziert.</p>'
+    : '<p>Deine Wette wurde erfolgreich platziert. Wett-ID: TIP-ABC12345</p>'; }};
+  if (S.verzoegert) setTimeout(fertig, 3500); else fertig();
 }}
 zeige();
 </script>"""
 
 
 def _meine_wetten(s: TipicoSzenario) -> str:
-    zeilen = "".join(f"<li>{s.heim} – {s.gast} · Tipp {p['t']} · Quote {p['q']} · Wett-ID TIP-ABC12345</li>" for p in s.platziert)
+    kennung = "" if s.meine_wetten_ohne_id else " · Wett-ID TIP-ABC12345"
+    zeilen = "".join(f"<li>{s.heim} – {s.gast} · Tipp {p['t']} · Quote {p['q']}{kennung}</li>" for p in s.platziert)
     return f"<h1>Meine Wetten</h1><ul>{zeilen or '<li>Keine offenen Wetten</li>'}</ul>"
 
 

@@ -233,7 +233,7 @@ Danach **schließt der NOT-AUS alles**:
 
 Wer stattdessen nur anhalten und mit **„Freigeben“** weitermachen möchte, stellt in `config/einstellungen.yaml` `notaus.alles_schliessen: false` ein (bzw. `notaus.chrome_schliessen: false`, um nur das Chrome offen zu lassen). Abgebrochene Analysen und Wetten starten nie von selbst neu.
 
-Wird der NOT-AUS gedrückt, nachdem der Klick auf „Wette platzieren“ schon erfolgt ist, setzt die App die Wette auf **„unklar“**. Sie prüfen dann in „Meine Wetten“, ob sie angenommen wurde. Die App setzt nie blind erneut.
+Bevor die App auf „Wette abgeben“ klickt, speichert sie den Übermittlungsversuch dauerhaft. Wird danach der NOT-AUS gedrückt (oder bricht die Verbindung ab, stürzt die App ab), setzt sie die Wette auf **„unklar“**. Schaltet jemand den Probelauf ein, während eine Wette wartet oder ausgefüllt wird, stoppt die App vor dem Klick, auch vor der Annahme einer geänderten Quote. Sie prüfen dann in „Meine Wetten“, ob sie angenommen wurde. Die App setzt nie blind erneut.
 
 ---
 
@@ -343,7 +343,7 @@ Der Standard ist der **lokale Login** über die KI-Brücke ([Abschnitt 3a](#3a-d
 | KI-Brücke läuft nicht / Analyst rot | Node.js installiert? `installieren.bat` erneut ausführen. Login fehlt? Abschnitt 3a. Details: `daten\bruecke.log`. |
 | „Referenzquote nicht gefunden“ | Im Spieldetail unter „Quote manuell eintragen“ die Quote eintragen und die Analyse erneut starten. |
 | Wette „nicht platziert“ | Der Grund steht dabei, zum Beispiel „Quote gefallen“, „Spiel nicht eindeutig“ oder „Captcha erkannt“. Das ist so gewollt: Im Zweifel setzt die App nicht. |
-| Wette „unklar“ | Die App wurde während einer Wette beendet, oder die Bestätigung wurde nicht erkannt. Unter Ausführung auf „In ‚Meine Wetten‘ prüfen“ klicken oder selbst nachsehen und das Ergebnis eintragen. **Nie blind erneut setzen.** |
+| Wette „unklar“ | Der Platzierungsklick hatte begonnen, aber der Ausgang ist offen (NOT-AUS, Timeout, Verbindungsabbruch, App-Neustart oder Bestätigung ohne Wett-ID). Das Spiel bleibt gesperrt. Unter Ausführung auf „In ‚Meine Wetten‘ prüfen“ klicken: Automatisch geklärt wird **nur über die Tipico-Wett-ID**; dass beide Teamnamen dort stehen, reicht nicht. Sonst selbst nachsehen und das Ergebnis eintragen. **Nie blind erneut setzen.** |
 | Captcha oder Sicherheitsabfrage | Die App bricht sofort ab und umgeht nichts. Lösen Sie es im Chrome-Fenster selbst und starten Sie die Wette danach neu. |
 | Ergebnis fehlt im Logbuch | Im Spieldetail unter „Ergebnis manuell eintragen“ nachtragen. |
 | Technisches Protokoll | `daten\wettsyndikat.log` und Screenshots unter `daten\screenshots\` |

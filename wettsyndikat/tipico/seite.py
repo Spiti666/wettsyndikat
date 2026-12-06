@@ -79,6 +79,10 @@ _JS_LINKS = r"""
 """
 
 
+class ProbelaufAktiv(Exception):
+    """Der globale Probelauf ist (inzwischen) eingeschaltet – keine echte Übermittlung."""
+
+
 class Abbruch(Exception):
     """Die Wette wird nicht gesetzt – mit Grund für den Nutzer."""
 
@@ -113,6 +117,15 @@ class TipicoSeite:
         self.wette_id = wette_id
         self.sel = cfg.sel("tipico") or {}
         self.schritte: list[dict] = []
+        # True, sobald ein Klick ausgelöst wurde, der eine echte Wette übermitteln kann
+        self.klick_begonnen = False
+
+    def vor_echter_aktion(self, was: str) -> None:
+        """Unmittelbar vor jedem Klick, der eine echte Wette auslösen kann: NOT-AUS und den
+        AKTUELLEN globalen Probelauf prüfen (nicht den Stand bei der Bestätigung)."""
+        self.notaus.pruefen()
+        if self.cfg.e("probelauf"):
+            raise ProbelaufAktiv(f"Probelauf ist eingeschaltet – {was} nicht ausgeführt, nichts übermittelt")
 
     # -- Protokoll -------------------------------------------------------------
     def log(self, text: str, stufe: str = "info", bild: str | None = None) -> None:
@@ -415,8 +428,9 @@ class TipicoSeite:
         knopf = await finder.finde(self.page, self.sel.get("platzieren_knopf"), timeout=5)
         if knopf is None:
             raise Abbruch("Knopf „Wette platzieren“ nicht gefunden")
-        self.notaus.pruefen()  # allerletzte Prüfung vor dem Klick
+        self.vor_echter_aktion("Klick auf „Wette platzieren“")   # allerletzte Prüfung vor dem Klick
         self.log("Klick auf „Wette platzieren“", "warnung")
+        self.klick_begonnen = True
         await knopf.click(timeout=8000)
 
     async def quotenaenderung(self, mindestquote: float, tipp: str, alte_quote: float) -> bool | None:
@@ -424,7 +438,9 @@ class TipicoSeite:
         True = angenommen, False = nicht angenommen (Quote zu niedrig oder
         unklar), None = keine Änderung gemeldet."""
         text = await self.wettschein_text() or await finder.seitentext(self.page)
-        if not finder.treffer(text, self.sel.get("quotenaenderung_texte", [])):
+        # Die feste Beschriftung „Alle Quotenänderungen akzeptieren“ ist keine Änderungsmeldung
+        pruef = re.sub(r"alle quotenänderungen (akzeptieren|annehmen)", " ", text, flags=re.I)
+        if not finder.treffer(pruef, self.sel.get("quotenaenderung_texte", [])):
             return None
         neue_quote = None
         try:
@@ -442,8 +458,9 @@ class TipicoSeite:
             return False
         knopf = await finder.finde(self.page, self.sel.get("quotenaenderung_annehmen"), timeout=2)
         if neue_quote >= mindestquote - 1e-9 and knopf is not None:
+            self.vor_echter_aktion("Annahme der geänderten Quote")
             self.log(f"Quotenänderung auf {neue_quote:.2f} – mindestens Mindestquote {mindestquote:.2f}, angenommen", "warnung")
-            self.notaus.pruefen()
+            self.klick_begonnen = True
             await knopf.click(timeout=5000)
             self.angenommene_quote = neue_quote
             return True
@@ -465,9 +482,9 @@ class TipicoSeite:
             await asyncio.sleep(1.0)
         return {"bestaetigt": False, "fehler": "keine Bestätigung erkannt"}
 
-    async def in_meine_wetten(self, spiel: dict, wett_id: str | None = None) -> bool:
-        """„Meine Wetten“ öffnen (über den sichtbaren Link, sonst die Adresse aus
-        der Konfiguration) und nachsehen, ob die Wette dort steht."""
+    async def in_meine_wetten(self, spiel: dict, wett_id: str | None = None) -> dict:
+        """„Meine Wetten“ öffnen und nachsehen. Nachweis einer Platzierung ist NUR die Wett-ID;
+        beide Teamnamen auf der Seite sind lediglich ein Hinweis (z. B. ältere Wette aufs Spiel)."""
         self.notaus.pruefen()
         link = await finder.finde(self.page, self.sel.get("meine_wetten_link"), timeout=3)
         if link is None and self.sel.get("start_url"):
@@ -481,15 +498,14 @@ class TipicoSeite:
         else:
             url = self.sel.get("meine_wetten_url")
             if not url:
-                return False
+                return {"wett_id": False, "teams": False}
             self.log(f"Öffne {url}")
             antwort = await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
             if antwort is not None and antwort.status >= 400:
                 self.log("„Meine Wetten“ nicht erreichbar – bitte selbst prüfen", "warnung")
-                return False
+                return {"wett_id": False, "teams": False}
             await asyncio.sleep(float(self.cfg.e("ablauf.seiten_pause_sek", 2.5)) + 1.0)
             await self.pruefe()
         text = await finder.seitentext(self.page)
-        if wett_id and wett_id in text:
-            return True
-        return self.teams.kommt_vor(spiel["heim"], text) and self.teams.kommt_vor(spiel["auswaerts"], text)
+        teams = self.teams.kommt_vor(spiel["heim"], text) and self.teams.kommt_vor(spiel["auswaerts"], text)
+        return {"wett_id": bool(wett_id) and wett_id in text, "teams": teams}

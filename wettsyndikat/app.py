@@ -63,13 +63,24 @@ class App:
         self._status_lock = asyncio.Lock()
 
     # -- Start / Wiederherstellung -----------------------------------------------------
-    async def start(self) -> None:
-        # 9.2: Absturz während einer Wette -> beim Neustart nie blind erneut setzen
-        for w in self.db.wetten_mit_status("laeuft"):
+    def wiederherstellen(self) -> None:
+        """9.2: Absturz während einer Wette -> beim Neustart nie blind erneut setzen.
+        „uebermittlung“ (Platzierungsklick war begonnen) -> unklar, Spiel bleibt gesperrt.
+        „laeuft“ ohne begonnene Übermittlung -> nicht platziert (es wurde nachweislich nichts geklickt)."""
+        for w in self.db.wetten_mit_status("uebermittlung"):
             self.db.setze_wette(w["id"], status="unklar",
-                                grund="App wurde während der Ausführung beendet – zuerst „Meine Wetten“ prüfen, nie blind erneut setzen")
-            self.db.protokoll("start", f"Wette #{w['id']} nach Neustart auf „unklar“ gesetzt", stufe="warnung",
-                              spiel_id=w["spiel_id"], wette_id=w["id"])
+                                grund="App wurde während der Übermittlung beendet – Ausgang offen: in „Meine Wetten“ "
+                                      "anhand der Wett-ID prüfen, nie blind erneut setzen")
+            self.db.protokoll("start", f"Wette #{w['id']} nach Neustart auf „unklar“ gesetzt (Übermittlung begonnen)",
+                              stufe="warnung", spiel_id=w["spiel_id"], wette_id=w["id"])
+        for w in self.db.wetten_mit_status("laeuft"):
+            self.db.setze_wette(w["id"], status="nicht_platziert",
+                                grund="App wurde vor der Übermittlung beendet – nicht übermittelt")
+            self.db.protokoll("start", f"Wette #{w['id']} nach Neustart: vor der Übermittlung abgebrochen",
+                              stufe="warnung", spiel_id=w["spiel_id"], wette_id=w["id"])
+
+    async def start(self) -> None:
+        self.wiederherstellen()
         for w in self.db.wetten_mit_status("bestaetigt"):
             self.db.setze_wette(w["id"], status="rueckfrage", grund="App wurde neu gestartet – bitte erneut bestätigen")
         for s in self.db.alle(f"SELECT id FROM spiele WHERE analyse_status IN ({','.join('?' * len(LAUFEND))})", LAUFEND):
