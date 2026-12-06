@@ -20,7 +20,8 @@ from .daten.fotmob import UA, FotMob
 from .daten.oddsportal import Oddsportal
 from .db import DB, jetzt_utc
 from .notaus import NotAus
-from .sperren import SperreVerletzt, limit_status, pruefe_bestaetigung, pruefe_einsatz, pruefe_wette
+from .sperren import (SperreVerletzt, limit_status, pruefe_bestaetigung, pruefe_einsatz, pruefe_wette,
+                      pruefe_wettfenster)
 from .teams import TeamZuordnung
 from .tipico.ausfuehrung import TipicoAusfuehrung
 from .autopilot import Autopilot
@@ -86,8 +87,20 @@ class App:
             self.db.protokoll("start", f"Wette #{w['id']} nach Neustart: vor der Übermittlung abgebrochen",
                               stufe="warnung", spiel_id=w["spiel_id"], wette_id=w["id"])
 
+    def nachberechnen(self) -> int:
+        """Beim Start: platzierte Wetten mit vorhandenem Endstand, die noch nicht abgerechnet sind
+        (z. B. nachträglich geklärte), abrechnen."""
+        n = 0
+        for s in self.db.alle("SELECT DISTINCT w.spiel_id FROM wetten w JOIN spiele s ON s.id = w.spiel_id "
+                              "WHERE w.status='platziert' AND w.gewinn IS NULL AND s.ergebnis IS NOT NULL"):
+            n += self.zeitplan.abrechnen(s["spiel_id"])
+        if n:
+            self.db.protokoll("start", f"{n} Wette(n) nachträglich abgerechnet")
+        return n
+
     async def start(self) -> None:
         self.wiederherstellen()
+        self.nachberechnen()
         for w in self.db.wetten_mit_status("bestaetigt"):
             self.db.setze_wette(w["id"], status="rueckfrage", grund="App wurde neu gestartet – bitte erneut bestätigen")
         for s in self.db.alle(f"SELECT id FROM spiele WHERE analyse_status IN ({','.join('?' * len(LAUFEND))})", LAUFEND):
@@ -511,7 +524,12 @@ class App:
             raise AppFehler(f"Gesperrt ({sp.code}): {sp.grund}", 409)
         ueber = 1 if bew.get("ampel") != "gruen" else w["uebersteuert"]
         s = self.db.spiel(w["spiel_id"])
-        if w["zeitpunkt"] == "fenster" and s["analyse_status"] != "fertig":
+        try:
+            pruefe_wettfenster(self.cfg, s, w["zeitpunkt"])
+        except SperreVerletzt as sp:
+            raise AppFehler(f"Gesperrt ({sp.code}): {sp.grund}", 409)
+        fenster_offen = zeit.minuten_bis(s["anpfiff"]) <= self.cfg.f("wettfenster.start_minuten_vor_anpfiff")
+        if w["zeitpunkt"] == "fenster" and (s["analyse_status"] != "fertig" or not fenster_offen):
             self.db.setze_wette(wette_id, status="wartet_fenster", uebersteuert=ueber, grund=None)
         else:
             self.db.setze_wette(wette_id, status="bestaetigt", uebersteuert=ueber, grund=None)
@@ -522,7 +540,12 @@ class App:
 
     async def unklar_pruefen(self, wette_id: int) -> dict:
         self.notaus.pruefen()
-        return await self.tipico.pruefe_unklare(wette_id)
+        erg = await self.tipico.pruefe_unklare(wette_id)
+        if erg.get("geklaert"):
+            spiel_id = self.db.wette(wette_id)["spiel_id"]
+            self.zeitplan.clv_berechnen(spiel_id)
+            self.zeitplan.abrechnen(spiel_id)
+        return erg
 
     def unklar_aufloesen(self, wette_id: int, platziert: bool, wett_id: str | None, quote: float | None) -> dict:
         w = self.db.wette(wette_id)
@@ -535,6 +558,7 @@ class App:
                                 zeit_platziert=w["zeit_platziert"] or w["bestaetigt_um"] or jetzt_utc(),
                                 grund="Vom Nutzer in „Meine Wetten“ bestätigt")
             self.zeitplan.clv_berechnen(w["spiel_id"])
+            self.zeitplan.abrechnen(w["spiel_id"])            # Endstand schon da? -> sofort ins Verlustlimit
         else:
             self.db.setze_wette(wette_id, status="nicht_platziert", grund="Vom Nutzer geprüft: nicht in „Meine Wetten“")
         return self.db.wette(wette_id)

@@ -1,6 +1,6 @@
 # Testbericht – Wettsyndikat v1.0
 
-**Datum:** 06.12.2026 · **Umgebung:** Windows 11, Python 3.12, Google Chrome (headless für die Tests) · **Ergebnis:** **101 von 101 automatischen Tests bestanden** (Laufzeit ca. 5 Minuten, `tests_starten.bat`).
+**Datum:** 06.12.2026 · **Umgebung:** Windows 11, Python 3.12, Google Chrome (headless für die Tests) · **Ergebnis:** **138 von 138 automatischen Tests bestanden** (Laufzeit ca. 12 Minuten, `tests_starten.bat`).
 
 Die Abnahmetests 1–5 laufen automatisch. Abnahmetest 4 lief zusätzlich live gegen die echten Seiten FotMob, Oddsportal und Tipico, allerdings ohne Login. Zwei Punkte kann nur der Nutzer selbst abschließen, weil sie seine eingeloggten Konten brauchen: den Probelauf mit eingeloggtem Tipico-Konto (Teil von Test 4) und die erste echte Wette (Test 6). Sie sind unten als **offen** markiert.
 
@@ -148,6 +148,22 @@ Wichtig: Gemini hatte im Browser-Modus die Analyse abgelehnt („Ich kann dabei 
 - **Chat-Anbindung** (`test_8`, 6 Tests, nachgebaute Chat-Seite im echten Chrome): langer Prompt vollständig eingefügt, Fertig-Erkennung (Stopp-Knopf weg und Text 10 Sekunden stabil), komplette Antwort ausgelesen, Chat-Adresse gespeichert, Zeitlimit, Nutzungslimit, bestehenden Chat wieder aufnehmen, anonyme Seite mit „Anmelden“-Knopf gilt als nicht eingeloggt.
 - **Oberfläche und API** (`test_10`, 6 Tests): alle Bildschirme ohne JavaScript-Fehler; Bestätigungsknopf erst nach dem Haken aktiv; Lockerung von Grenzwerten nur mit Zusatzbestätigung; „Gegen die Empfehlung“-Warnung und Markierung „Übersteuert“; CSV-Export; Screenshots nicht über Pfadtricks abrufbar.
 - **Installation und Start:** `installieren.bat` und `python -m wettsyndikat` wurden echt ausgeführt. Der Server startet, und der Spieltag wird live von FotMob geladen.
+
+## Härtung vor Echtgeld – ✅
+
+Alle Fälle mit simulierten Platzierungen (`tests/test_7_tipico.py`, `tests/test_13_haertung.py`):
+
+- **Wettzeile:** Spiel, Markt, Tipp, Quote und Einsatz werden aus derselben Wettzeile gelesen, bei der Kontrolle und noch einmal direkt vor dem Klick. Ein Wettschein mit „Unentschieden“ statt „Heimsieg“ bei gleicher Quote führt zu „nicht platziert“, es gibt keinen Klick.
+- **Quotenannahme:** Der Schalter „Alle Quotenänderungen akzeptieren“ muss eindeutig als *aus* erkennbar sein. Fehlt er, wird nicht platziert.
+- **Mehrdeutige Quotenmeldung** wie „Neue Quote wird geladen“: Die Bestätigungsprüfung läuft weiter, bei offenem Ausgang wird die Wette „unklar“ und das Spiel bleibt gesperrt. Nur eine eindeutig zu niedrige neue Quote ohne Bestätigung gilt als „nicht platziert“.
+- **Einstellungen:** Sie werden erst nach erfolgreichem Schreiben wirksam. Bei einem simulierten Schreibfehler bleibt der Probelauf an. NaN und ±∞ werden abgelehnt, ein ungültiger Grenzwert in der Datei sperrt alles.
+- **Nachträgliche Klärung:** Liegt der Endstand schon vor, wird die Wette sofort abgerechnet, bei manueller wie bei automatischer Klärung, und zählt ins Verlustlimit. Beim Start werden offene Fälle nachberechnet.
+- **Wettfenster:** Das gewählte Wettfenster gilt bei der Rückfrage, vor der Ausführung und direkt vor jedem echten Klick. 4 Minuten vor Anpfiff wird bei einem Fenster, das 5 Minuten vorher endet, nicht gesetzt.
+- **Autopilot:** Im Modus „nur grün“ liegt die Mindestquote nie unter der Ampel-Mindestquote. Ist der Autopilot inzwischen ausgeschaltet, stoppt seine Wette vor dem Klick.
+- **Lokale Schnittstelle:** Ein fremder Host, eine fremde Herkunft (Origin) und `sec-fetch-site: cross-site` ergeben 403. Bestätigungen verlangen echte booleans („true“ als Text zählt nicht). Die KI-Brücke lehnt Verbindungen mit Origin-Header ab.
+- **Datenqualität:** Ein Datenblock mit einer anderen Paarung ist ungültig. Als offizielle Aufstellung gelten nur beide Teams mit je 11 Startspielern. Ein verlegtes Spiel bekommt das neue Datum.
+- **Ausgelieferte Konfiguration:** Die gelieferte Mindestabstand-Grenze wird zusätzlich zu den festen Testwerten geprüft.
+- **Oberfläche:** Ein Wechsel der Ansicht hat Vorrang vor einer noch laufenden langsamen Darstellung.
 
 ## Beim Testen gefundene und behobene Fehler
 

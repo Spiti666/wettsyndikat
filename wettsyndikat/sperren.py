@@ -7,6 +7,7 @@ Einstellungen.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from . import zeit
@@ -39,6 +40,26 @@ class LimitStatus:
         return self.__dict__.copy()
 
 
+def _grenze(cfg: Konfig, pfad: str) -> float:
+    """Grenzwert aus den Einstellungen – nur endliche, nicht negative Zahlen gelten (sonst gesperrt)."""
+    try:
+        wert = float(cfg.e(pfad))
+    except (TypeError, ValueError):
+        raise SperreVerletzt("L", f"Grenzwert {pfad} ist ungültig – gesperrt")
+    if not math.isfinite(wert) or wert < 0:
+        raise SperreVerletzt("L", f"Grenzwert {pfad} ist ungültig ({wert}) – gesperrt")
+    return wert
+
+
+def pruefe_wettfenster(cfg: Konfig, spiel: dict, zeitpunkt: str | None) -> None:
+    """Gewähltes Wettfenster („im Wettfenster nach den Aufstellungen“): nach seinem Ende nie mehr setzen."""
+    if zeitpunkt != "fenster":
+        return
+    ende = _grenze(cfg, "wettfenster.ende_minuten_vor_anpfiff")
+    if zeit.minuten_bis(spiel["anpfiff"]) <= ende:
+        raise SperreVerletzt("L", f"Das gewählte Wettfenster endet {ende:g} Minuten vor Anpfiff und ist vorbei")
+
+
 def _tag_der_wette(w: dict):
     ts = w.get("zeit_platziert") or w.get("bestaetigt_um") or w.get("erstellt")
     return zeit.datum_lokal(ts)
@@ -62,9 +83,13 @@ def limit_status(db: DB, cfg: Konfig, *, ausser_wette_id: int | None = None) -> 
                 tagesergebnis += float(w["gewinn"])
             if zeit.wochenstart(tag) == woche:
                 wochenergebnis += float(w["gewinn"])
-    max_tag = cfg.f("grenzen.max_tageseinsatz")
-    tv = -tagesergebnis >= cfg.f("grenzen.tagesverlustlimit") - EPS
-    wv = -wochenergebnis >= cfg.f("grenzen.wochenverlustlimit") - EPS
+    try:
+        max_tag = _grenze(cfg, "grenzen.max_tageseinsatz")
+        tv = -tagesergebnis >= _grenze(cfg, "grenzen.tagesverlustlimit") - EPS
+        wv = -wochenergebnis >= _grenze(cfg, "grenzen.wochenverlustlimit") - EPS
+    except SperreVerletzt as sp:                 # ungültige Grenze -> alles gesperrt
+        return LimitStatus(round(tageseinsatz, 2), 0.0, round(tagesergebnis, 2), round(wochenergebnis, 2),
+                           True, True, True, sp.grund)
     grund = None
     if wv:
         grund = "Wochenverlustlimit erreicht – Pause bis zum nächsten Montag"
@@ -93,8 +118,11 @@ def pruefe_einsatz(cfg: Konfig, einsatz: float) -> float:
         raise SperreVerletzt("L", "Einsatz muss größer als 0 sein")
     if abs(round(e, 2) - e) > EPS:
         raise SperreVerletzt("L", "Einsatz höchstens auf den Cent genau")
-    if e > cfg.f("grenzen.max_einsatz") + EPS:
-        raise SperreVerletzt("L", f"Einsatz {e:.2f} € liegt über dem Maximaleinsatz von {cfg.f('grenzen.max_einsatz'):.2f} €")
+    if not math.isfinite(e):
+        raise SperreVerletzt("L", "Einsatz ist keine endliche Zahl")
+    max_einsatz = _grenze(cfg, "grenzen.max_einsatz")
+    if e > max_einsatz + EPS:
+        raise SperreVerletzt("L", f"Einsatz {e:.2f} € liegt über dem Maximaleinsatz von {max_einsatz:.2f} €")
     return round(e, 2)
 
 
@@ -123,13 +151,13 @@ def pruefe_wette(
         mq = float(mindestquote)
     except (TypeError, ValueError):
         raise SperreVerletzt("Q", "Mindestquote fehlt")
-    if mq <= 1.0:
-        raise SperreVerletzt("Q", "Mindestquote muss größer als 1,00 sein")
+    if not math.isfinite(mq) or mq <= 1.0:
+        raise SperreVerletzt("Q", "Mindestquote muss eine Zahl größer als 1,00 sein")
 
     spiel = db.spiel(spiel_id)
     if spiel is None:
         raise SperreVerletzt("L", "Spiel unbekannt")
-    min_vor = cfg.f("wettfenster.min_minuten_vor_anpfiff")
+    min_vor = _grenze(cfg, "wettfenster.min_minuten_vor_anpfiff")
     if zeit.minuten_bis(spiel["anpfiff"]) <= min_vor:
         raise SperreVerletzt("L", f"Anpfiff ist nicht mehr als {min_vor:g} Minuten entfernt")
 
@@ -148,7 +176,7 @@ def pruefe_wette(
     st = limit_status(db, cfg, ausser_wette_id=ausser_wette_id)
     if st.wochenverlust_erreicht or st.tagesverlust_erreicht:
         raise SperreVerletzt("L", st.grund or "Verlustlimit erreicht")
-    max_tag = cfg.f("grenzen.max_tageseinsatz")
+    max_tag = _grenze(cfg, "grenzen.max_tageseinsatz")
     summe = st.tageseinsatz + weitere_einsaetze + e
     if summe > max_tag + EPS:
         raise SperreVerletzt(

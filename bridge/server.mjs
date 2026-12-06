@@ -167,7 +167,8 @@ async function runClaudeOnce(req, onThink, outer) {
 const wss = new WebSocketServer({ host: HOST, port: PORT });
 wss.on("connection", (ws, req) => {
   const addr = req.socket.remoteAddress;
-  if (addr !== "127.0.0.1" && addr !== "::ffff:127.0.0.1") {
+  // Nur die App (Python) darf verbinden: Webseiten im Browser senden immer einen Origin-Header
+  if ((addr !== "127.0.0.1" && addr !== "::ffff:127.0.0.1") || req.headers.origin) {
     ws.close();
     return;
   }

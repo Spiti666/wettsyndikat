@@ -82,7 +82,8 @@ class Analyse:
                 )
             else:
                 # Anstoßzeit kann sich verschieben – Daten aktualisieren
-                self.db.setze_spiel(s["id"], anpfiff=s["anpfiff"], reihenfolge=i, fotmob_url=s["url"])
+                self.db.setze_spiel(s["id"], anpfiff=s["anpfiff"], reihenfolge=i, fotmob_url=s["url"],
+                                    datum=zeit.datum_lokal(s["anpfiff"]).isoformat())
             if s["gestartet"] and (vorhanden is None or vorhanden["analyse_status"] == "neu"):
                 self.db.setze_spiel(s["id"], ausgewaehlt=0, hinweis="bereits angepfiffen")
         self.db.setze_zustand("spieltag", datum.isoformat())
@@ -220,13 +221,13 @@ class Analyse:
             if datenblock_runden is None:
                 self.db.schreibe_runde(sid, modell, runde, status="fertig", gueltig=1, ende=jetzt_utc())
                 return True
-            pr = self._pruefe(antwort, modell, datenblock_runden, fair)
+            pr = self._pruefe(antwort, modell, datenblock_runden, fair, spiel)
             if not pr.gueltig:
                 self._log(sid, f"{modell}, Runde {runde}: Datenblock ungültig ({pr.fehlertext}) – frage einmal nach",
                           "warnung")
                 nach = await adapter.senden(self.cfg.prompt("datenblock_nachfrage").strip(), timeout)
                 self.db.schreibe_runde(sid, modell, runde, nachgefragt=1, nachfrage_antwort=nach)
-                pr = self._pruefe(nach, modell, datenblock_runden, fair)
+                pr = self._pruefe(nach, modell, datenblock_runden, fair, spiel)
                 if not pr.gueltig:
                     self.db.schreibe_runde(sid, modell, runde, status="fehlgeschlagen",
                                            fehler=f"Datenblock ungültig: {pr.fehlertext}", ende=jetzt_utc())
@@ -257,9 +258,13 @@ class Analyse:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _pruefe(self, antwort: str, modell: str, runden: tuple[int, ...], fair: dict | None) -> datenblock.Pruefung:
+    def _pruefe(self, antwort: str, modell: str, runden: tuple[int, ...], fair: dict | None,
+                spiel: dict | None = None) -> datenblock.Pruefung:
+        paarung_ok = None
+        if spiel and self.teams is not None:
+            paarung_ok = lambda text: self.teams.paarung_im_text(spiel["heim"], spiel["auswaerts"], text)  # noqa: E731
         return datenblock.pruefe(
-            antwort, modell=modell, erlaubte_runden=runden,
+            antwort, modell=modell, erlaubte_runden=runden, paarung_ok=paarung_ok,
             fair_prozent={a: fair[a] * 100 for a in AUSGAENGE} if fair else None,
             max_pp_pro_grund=self.cfg.f("regeln.max_pp_pro_grund"),
             max_pp_vom_markt=self.cfg.f("regeln.max_pp_vom_markt"),

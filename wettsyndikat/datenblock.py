@@ -96,6 +96,7 @@ def pruefe(
     max_pp_vom_markt: float = 8.0,
     toleranz_markt_pp: float = 0.1,
     summen_toleranz: float = 0.5,
+    paarung_ok=None,
 ) -> Pruefung:
     """Extrahiert und prüft einen Datenblock vollständig.
 
@@ -128,6 +129,8 @@ def pruefe(
     sauber["spiel"] = str(daten.get("spiel", "")).strip()
     if not sauber["spiel"]:
         f.append("spiel fehlt")
+    elif paarung_ok is not None and not paarung_ok(sauber["spiel"]):
+        f.append(f"spiel „{sauber['spiel']}“ passt nicht zur analysierten Paarung")
 
     # Wahrscheinlichkeiten
     p: dict[str, float] = {}

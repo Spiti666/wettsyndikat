@@ -32,6 +32,9 @@ class TipicoSzenario:
     meine_wetten_ohne_id: bool = False   # „Meine Wetten“ zeigt die Wette ohne Wett-ID
     bestaetigung_verzoegert: bool = False  # Bestätigung erst nach 3,5 s (Wettschein bleibt so lange stehen)
     meldung_nach_klick: str | None = None  # technische Meldung nach dem Klick (Wette evtl. trotzdem angenommen)
+    schein_tipp: str | None = None       # Wettzeile zeigt einen ANDEREN Tipp als angeklickt (z. B. "X")
+    ohne_quoten_schalter: bool = False   # Schalter „Alle Quotenänderungen akzeptieren“ fehlt
+    quoten_meldung: str | None = None    # mehrdeutige Quotenmeldung ohne neue Quote
     quotenaenderung: str | None = None   # neue Quote beim Platzieren
     platziert: list = field(default_factory=list)
     aufrufe: list = field(default_factory=list)
@@ -62,7 +65,9 @@ def _event(s: TipicoSzenario) -> str:
     szen = json.dumps({"steuer": s.steuer, "quotenaenderung": s.quotenaenderung, "heim": s.heim, "gast": s.gast,
                        "gebuehr": s.gebuehr, "ablehnung": s.ablehnung, "ohne_id": s.ohne_wett_id,
                        "verzoegert": s.bestaetigung_verzoegert,
-                       "meldung": s.meldung_nach_klick})
+                       "meldung": s.meldung_nach_klick,
+                       "schein_tipp": s.schein_tipp, "ohne_schalter": s.ohne_quoten_schalter,
+                       "quoten_meldung": s.quoten_meldung})
     return f"""
 <div><h1>{s.heim} – {s.gast}</h1><div>Fußball · Deutschland · Bundesliga</div><div>{t:%d.%m.%Y} {t:%H:%M}</div></div>
 {s.extra_html}
@@ -84,14 +89,16 @@ function gewinn() {{
 function zeige() {{
   const el = document.getElementById('schein');
   if (!auswahl) {{ el.innerHTML = '<p>Dein Wettschein ist leer</p>'; return; }}
-  el.innerHTML = `<div class="auswahl"><div>${{S.heim}} – ${{S.gast}}</div><div>3-Weg: ${{auswahl.t}}</div>
-    <div class="quote">${{auswahl.q}}</div><button aria-label="Entfernen">✕</button></div>
+  const t = S.schein_tipp || auswahl.t;
+  const name = t === '1' ? S.heim : (t === '2' ? S.gast : 'Unentschieden');
+  el.innerHTML = `<section data-testid="betslip-selection"><div>Tipp: ${{name}}</div><div>${{S.heim}} - ${{S.gast}}</div>
+    <div class="quote">${{auswahl.q}}</div><button aria-label="Entfernen">✕</button></section>
     <button id="leeren">Alle löschen</button>
     <div role="tablist"><button role="tab">Einzel</button><button role="tab">Kombi</button></div>
     <div>Gebühr <s>0,19 €</s> ${{S.gebuehr}} €</div>
     <label>Einsatz <input id="einsatz" type="text"></label>
     <div>Möglicher Gewinn: <span id="gewinn">0,00</span> €</div>
-    <label><input type="checkbox" id="alle"> Alle Quotenänderungen akzeptieren</label>
+    ${{S.ohne_schalter ? '' : '<label><input type="checkbox" id="alle"> Alle Quotenänderungen akzeptieren</label>'}}
     <button id="platz">0,00 € Wette abgeben</button><div id="meldung"></div>`;
   el.querySelector('[aria-label=Entfernen]').onclick = () => {{ auswahl = null; zeige(); }};
   el.querySelector('#leeren').onclick = () => {{ auswahl = null; zeige(); }};
@@ -110,6 +117,7 @@ async function platzieren() {{
     return;
   }}
   if (S.ablehnung) {{ document.getElementById('meldung').textContent = S.ablehnung; return; }}
+  if (S.quoten_meldung) {{ document.getElementById('meldung').textContent = S.quoten_meldung; return; }}
   if (S.meldung) {{   // Tipico hat den Auftrag erhalten, die Bestätigung kommt aber nicht an
     await fetch('/__platziert', {{method: 'POST', body: JSON.stringify({{t: auswahl.t, q: auswahl.q, einsatz: document.getElementById('einsatz').value}})}});
     document.getElementById('meldung').textContent = S.meldung; return;

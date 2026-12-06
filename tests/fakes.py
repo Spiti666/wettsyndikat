@@ -27,6 +27,7 @@ class Drehbuch:
         self.fehler: dict[str, str] = {}             # Modell -> art (timeout/limit/login)
         self.langsam: float = 0.0
         self._schon_ungueltig: set[str] = set()
+        self.paarungen: dict = {}                    # Spiel-ID -> Paarung (aus dem Runde-1-Prompt)
 
 
 class FakeAdapter(Analyst):
@@ -44,6 +45,11 @@ class FakeAdapter(Analyst):
 
     async def senden(self, text, timeout_s):
         self.buch.prompts[self.modell].append(text)
+        m_spiel = re.search(r"Spiel: ([^\n]+?)\. Markt", text)   # Paarung aus dem Runde-1-Prompt merken
+        sid = getattr(self, "spiel_id", None)
+        if m_spiel:
+            self.buch.paarungen[sid] = m_spiel.group(1).strip()
+        spiel = self.buch.paarungen.get(sid, "Schalke 04 – Borussia Dortmund")
         if self.buch.langsam:
             await asyncio.sleep(self.buch.langsam)
         if self.modell in self.buch.fehler:
@@ -56,7 +62,7 @@ class FakeAdapter(Analyst):
         if "Gib nur den Datenblock erneut aus" in text:
             if self.modell in self.buch.immer_ungueltig:
                 return "Entschuldigung, hier ist er: DATENBLOCK START {kaputt} DATENBLOCK ENDE"
-            return block(self.modell, self._letzte_runde, P[self.modell], anpassungen=[GRUND])
+            return block(self.modell, self._letzte_runde, P[self.modell], anpassungen=[GRUND], spiel=spiel)
         if not m:
             return f"Kritik von {self.modell}: Größte Meinungsverschiedenheit beim Heimsieg (1 Pp)."
         runde = int(m.group(1))
@@ -64,9 +70,9 @@ class FakeAdapter(Analyst):
         if self.modell in self.buch.immer_ungueltig or (
                 self.modell in self.buch.ungueltig_einmal and self.modell not in self.buch._schon_ungueltig):
             self.buch._schon_ungueltig.add(self.modell)
-            return block(self.modell, runde, (50, 30, 25))  # Summe 105 -> ungültig
+            return block(self.modell, runde, (50, 30, 25), spiel=spiel)  # Summe 105 -> ungültig
         anp = [GRUND] if self.modell != "Gemini" else []
-        return f"Analyse von {self.modell}, Runde {runde}.\n" + block(self.modell, runde, P[self.modell], anpassungen=anp)
+        return f"Analyse von {self.modell}, Runde {runde}.\n" + block(self.modell, runde, P[self.modell], anpassungen=anp, spiel=spiel)
 
 
 class FakeFotMob:

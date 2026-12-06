@@ -388,3 +388,56 @@ async def test_status_vorbereitung_waehrend_der_wettschein_ausgefuellt_wird(cfg,
     monkeypatch.setattr(seite_modul.TipicoSeite, "einsatz_eintragen", merken)
     erg, _, _ = await ausfuehren(cfg, db, sz, wid)
     assert gesehen == ["vorbereitung"] and erg["status"] == "probelauf_ok"
+
+
+# ---------------------------------------------------------------------------------------------
+# Härtung vor Echtgeld (simulierte Platzierungen)
+
+async def test_falscher_tipp_in_der_wettzeile_wird_erkannt(cfg, db, spiel):
+    """Wettzeile zeigt „Unentschieden“ bei gleicher Quote, bestätigt war „Heimsieg“ -> kein Klick."""
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], schein_tipp="X")
+    wid = neue_wette(db, tipp="1", probelauf=0)
+    erg, _, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "nicht_platziert" and "Falscher Tipp" in erg["grund"]
+    assert sz.platziert == []
+
+
+async def test_fehlender_schalter_fuer_quotenannahme_verhindert_den_klick(cfg, db, spiel):
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], ohne_quoten_schalter=True)
+    wid = neue_wette(db, probelauf=0)
+    erg, _, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "nicht_platziert" and "nicht eindeutig erkennbar" in erg["grund"]
+    assert sz.platziert == []
+
+
+async def test_mehrdeutige_quotenmeldung_bleibt_unklar(cfg, db, spiel):
+    """„Neue Quote wird geladen“ ohne lesbare Quote: Bestätigungsprüfung läuft weiter, Ausgang offen -> unklar."""
+    from wettsyndikat.sperren import SperreVerletzt, pruefe_wette
+    cfg.speichern({"ablauf.bestaetigung_timeout_sek": 4})
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"], quoten_meldung="Neue Quote wird geladen")
+    wid = neue_wette(db, probelauf=0)
+    erg, _, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "unklar", erg
+    with pytest.raises(SperreVerletzt):
+        pruefe_wette(db, cfg, spiel_id="1001", tipp="1", einsatz=1.0, mindestquote=2.0, probelauf=False)
+
+
+async def test_gewaehltes_wettfenster_gilt_bei_der_ausfuehrung(cfg, db):
+    cfg.speichern({"wettfenster.min_minuten_vor_anpfiff": 2})          # wie die ausgelieferte Einstellung
+    s = spiel_anlegen(db, minuten=4)                                    # Wettfenster endet 5 Min. vorher
+    sz = TipicoSzenario(anpfiff=s["anpfiff"])
+    wid = neue_wette(db, probelauf=0)
+    db.setze_wette(wid, zeitpunkt="fenster")
+    erg, _, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "nicht_platziert" and "Wettfenster" in erg["grund"]
+    assert sz.platziert == [] and sz.aufrufe == []
+
+
+async def test_ausgeschalteter_autopilot_stoppt_seine_wette_vor_dem_klick(cfg, db, spiel):
+    cfg.speichern({"autopilot.aktiv": False})
+    sz = TipicoSzenario(anpfiff=spiel["anpfiff"])
+    wid = neue_wette(db, probelauf=0)
+    db.setze_wette(wid, automatisch=1)
+    erg, _, _ = await ausfuehren(cfg, db, sz, wid)
+    assert erg["status"] == "nicht_platziert" and "Autopilot" in erg["grund"]
+    assert sz.platziert == []

@@ -123,7 +123,8 @@ class FotMob:
         lu = ((pp.get("content") or {}).get("lineup")) or {}
         typ = str(lu.get("lineupType") or "")
         vorl = [str(x).lower() for x in self._sel("vorlaeufige_aufstellungstypen", ["predicted"])]
-        hat = bool(lu.get("homeTeam") and (lu["homeTeam"].get("starters")))
+        # vollständig: beide Teams mit mindestens 11 Startspielern
+        hat = all(len(((lu.get(t) or {}).get("starters")) or []) >= 11 for t in ("homeTeam", "awayTeam"))
         aus = {"vorhanden": hat, "typ": typ, "offiziell": hat and typ.lower() not in vorl, "quelle": lu.get("source")}
         for seite in ("homeTeam", "awayTeam"):
             t = lu.get(seite) or {}

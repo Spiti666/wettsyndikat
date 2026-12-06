@@ -28,9 +28,9 @@ from ..browser.sicherheit import SeitenProblem
 from ..config import Konfig
 from ..db import DB
 from ..notaus import NotAus, NotAusAktiv
-from ..sperren import SperreVerletzt, pruefe_wette
+from ..sperren import SperreVerletzt, pruefe_wette, pruefe_wettfenster
 from ..teams import TeamZuordnung
-from .seite import TIPP_TEXT, Abbruch, ProbelaufAktiv, TipicoSeite
+from .seite import TIPP_TEXT, Abbruch, TipicoSeite, VorKlickGestoppt
 
 log = logging.getLogger(__name__)
 
@@ -89,12 +89,14 @@ class TipicoAusfuehrung:
                                   "nicht erneut setzen", **felder)
 
         try:
-            # 1. Prüfen (harte Sperren, erneut direkt vor der Ausführung)
+            # 1. Prüfen (harte Sperren und gewähltes Wettfenster, erneut direkt vor der Ausführung)
             pruefe_wette(self.db, self.cfg, spiel_id=spiel["id"], tipp=tipp, einsatz=einsatz,
                          mindestquote=mindestquote, probelauf=probelauf_jetzt(), ausser_wette_id=wette_id)
+            pruefe_wettfenster(self.cfg, spiel, w["zeitpunkt"])
             # 2. Tipico öffnen
             page = await self.chrome.neue_seite()
             seite = TipicoSeite(page, self.cfg, self.db, self.notaus, self.teams, spiel_id=spiel["id"], wette_id=wette_id)
+            seite.zusatz_pruefungen = [self._vor_klick_pruefung(w, spiel)]
             seite.log(f"Start Wette #{wette_id}: {spiel['heim']} – {spiel['auswaerts']}, {TIPP_TEXT[tipp]}, "
                       f"{einsatz:.2f} €, Mindestquote {mindestquote:.2f}{' (PROBELAUF)' if probelauf_jetzt() else ''}")
             await seite.gehe_zu(self.cfg.sel("tipico.start_url"))
@@ -135,30 +137,35 @@ class TipicoAusfuehrung:
             pruefe_wette(self.db, self.cfg, spiel_id=spiel["id"], tipp=tipp, einsatz=einsatz,
                          mindestquote=mindestquote, probelauf=False, ausser_wette_id=wette_id)
             seite.vor_echter_aktion("Klick auf „Wette platzieren“")
+            # unmittelbar vor dem Klick: Spiel, Markt, Tipp, Quote und Einsatz noch einmal aus der Wettzeile
+            await seite.pruefe_auswahl_zeile(spiel=spiel, tipp=tipp, einsatz=einsatz, quote=q_schein)
             self.db.setze_wette(wette_id, status="uebermittlung",
                                 grund=f"Übermittlung begonnen {zeit.uhrzeit_text(zeit.jetzt())}")
             uebermittlung = True
             await seite.platzieren(mindestquote)
             await asyncio.sleep(2.0)
             quote_final = q_schein
+            quote_zu_niedrig = False
             for _ in range(3):
                 aend = await seite.quotenaenderung(mindestquote, tipp, quote_final)
-                if aend is None:
+                if aend is None or aend == "mehrdeutig":
+                    break                                 # mehrdeutig: Bestätigungsprüfung entscheidet
+                if aend == "zu_niedrig":
+                    # Tipico verlangt die Annahme der neuen Quote – sie wurde nicht angenommen
+                    quote_zu_niedrig = True
                     break
-                if aend is False:
-                    # Tipico verlangt die Annahme der neuen Quote – ohne Annahme kommt keine Wette zustande
-                    await seite.wettschein_leeren()
-                    bild = await seite.bild(f"quote_gefallen_{wette_id}")
-                    return ende("nicht_platziert", "Quote gefallen (Quotenänderung beim Platzieren nicht angenommen)",
-                                screenshot_nach=bild)
                 quote_final = getattr(seite, "angenommene_quote", quote_final)
                 await asyncio.sleep(2.0)
             # 10. Sichern: platziert nur mit Bestätigung UND Wett-ID; eindeutige Ablehnung -> nicht platziert
-            best = await seite.bestaetigung_abwarten()
+            best = await seite.bestaetigung_abwarten(timeout=5 if quote_zu_niedrig else None)
             bild_nach = await seite.bild(f"bestaetigung_{wette_id}")
             if not best.get("bestaetigt"):
                 if best.get("abgelehnt"):                 # nur eine eindeutige Ablehnung gibt das Spiel frei
                     return ende("nicht_platziert", f"Tipico hat abgelehnt: {best['abgelehnt']}", screenshot_nach=bild_nach)
+                if quote_zu_niedrig and best.get("fehler") == "keine Bestätigung erkannt":
+                    await seite.wettschein_leeren()
+                    return ende("nicht_platziert", "Quote gefallen (neue Quote unter der Mindestquote, nicht angenommen)",
+                                screenshot_nach=bild_nach)
                 if best.get("fehler") and best["fehler"] != "keine Bestätigung erkannt":
                     return unklar(f"Meldung nach dem Klick: „{best['fehler']}“", screenshot_nach=bild_nach)
                 return unklar("Keine Bestätigung erkannt", screenshot_nach=bild_nach)
@@ -172,7 +179,7 @@ class TipicoAusfuehrung:
             return ende("platziert", hinweis, quote_erhalten=quote_final, wett_id=best["wett_id"],
                         zeit_platziert=jetzt)
 
-        except ProbelaufAktiv as pa:
+        except VorKlickGestoppt as pa:
             # vor_echter_aktion hat VOR dem Klick gestoppt -> sicher nicht übermittelt
             if seite:
                 try:
@@ -229,6 +236,17 @@ class TipicoAusfuehrung:
         finally:
             await self.chrome.schliessen(page)
 
+    def _vor_klick_pruefung(self, w: dict, spiel: dict):
+        """Zusatzprüfungen direkt vor jedem echten Klick: gewähltes Wettfenster, Autopilot noch an."""
+        def pruefen(was: str) -> None:
+            try:
+                pruefe_wettfenster(self.cfg, spiel, w["zeitpunkt"])
+            except SperreVerletzt as sp:
+                raise VorKlickGestoppt(f"{sp.grund} – {was} nicht ausgeführt, nichts übermittelt")
+            if w.get("automatisch") and not self.cfg.e("autopilot.aktiv"):
+                raise VorKlickGestoppt(f"Autopilot wurde ausgeschaltet – {was} nicht ausgeführt, nichts übermittelt")
+        return pruefen
+
     # -- Lesende Hilfen -------------------------------------------------------------
     async def lese_quoten(self, spiel: dict) -> dict | None:
         """Tipico-Quote für das Datenpaket (nur lesen, nichts anklicken außer Navigation)."""
@@ -281,7 +299,8 @@ class TipicoAusfuehrung:
             bild = await seite.bild(f"meine_wetten_{wette_id}")
             if nachweis["wett_id"]:
                 self.db.setze_wette(wette_id, status="platziert", grund="In „Meine Wetten“ anhand der Wett-ID bestätigt",
-                                    zeit_platziert=w["zeit_platziert"] or zeit.iso(zeit.jetzt()))
+                                    zeit_platziert=w["zeit_platziert"] or zeit.iso(zeit.jetzt()),
+                                    quote_erhalten=w["quote_erhalten"] or w["quote_gelesen"])
                 seite.log(f"Wette #{wette_id} anhand der Wett-ID {w['wett_id']} als platziert bestätigt", bild=bild)
                 return {"geklaert": True, "status": "platziert", "screenshot": bild}
             hinweis = ("Beide Teams stehen in „Meine Wetten“ – das reicht nicht als Nachweis. Bitte die Wette selbst "

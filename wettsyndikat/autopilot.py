@@ -125,6 +125,9 @@ class Autopilot:
         q = float(quoten[tipp])
         toleranz = float(self.cfg.e("autopilot.mindestquote_toleranz", 0.02))
         mindestquote = max(1.01, math.floor(q * (1 - toleranz) * 100) / 100)
+        ampel_mq = (bew.get("mindestquoten") or {}).get(tipp)
+        if modus == "gruen" and ampel_mq:
+            mindestquote = max(mindestquote, float(ampel_mq))   # Toleranz höchstens bis zur Ampel-Mindestquote
         einsatz = float(self.cfg.e("autopilot.einsatz", 1.0))
         probelauf = bool(self.cfg.e("probelauf"))
         uebersteuert = 1 if bew.get("ampel") != "gruen" else 0

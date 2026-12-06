@@ -79,7 +79,11 @@ _JS_LINKS = r"""
 """
 
 
-class ProbelaufAktiv(Exception):
+class VorKlickGestoppt(Exception):
+    """Unmittelbar vor einem Klick, der eine echte Wette auslösen kann, gestoppt – nichts übermittelt."""
+
+
+class ProbelaufAktiv(VorKlickGestoppt):
     """Der globale Probelauf ist (inzwischen) eingeschaltet – keine echte Übermittlung."""
 
 
@@ -127,6 +131,9 @@ class TipicoSeite:
         self.schritte: list[dict] = []
         # True, sobald ein Klick ausgelöst wurde, der eine echte Wette übermitteln kann
         self.klick_begonnen = False
+        # weitere Prüfungen direkt vor einem echten Klick (vom Auftrag gesetzt: Wettfenster, Autopilot …);
+        # jede wirft VorKlickGestoppt mit Grund
+        self.zusatz_pruefungen: list = []
 
     def vor_echter_aktion(self, was: str) -> None:
         """Unmittelbar vor jedem Klick, der eine echte Wette auslösen kann: NOT-AUS und den
@@ -134,6 +141,8 @@ class TipicoSeite:
         self.notaus.pruefen()
         if self.cfg.e("probelauf"):
             raise ProbelaufAktiv(f"Probelauf ist eingeschaltet – {was} nicht ausgeführt, nichts übermittelt")
+        for pruefung in self.zusatz_pruefungen:
+            pruefung(was)
 
     # -- Protokoll -------------------------------------------------------------
     def log(self, text: str, stufe: str = "info", bild: str | None = None) -> None:
@@ -363,18 +372,84 @@ class TipicoSeite:
         if wert not in (euro_text(einsatz), euro_text(einsatz).rstrip("0").rstrip(","), f"{einsatz:g}".replace(".", ",")):
             raise Abbruch(f"Einsatz im Feld ist „{wert}“ statt {euro_text(einsatz)} – abgebrochen")
 
+    async def _schalter_zustand(self, el) -> bool | None:
+        """True = an, False = aus, None = nicht eindeutig bestimmbar."""
+        try:
+            return bool(await el.is_checked())
+        except Exception:  # noqa: BLE001
+            for attr in ("aria-checked", "aria-pressed"):
+                wert = (await el.get_attribute(attr) or "").lower()
+                if wert in ("true", "false"):
+                    return wert == "true"
+        return None
+
     async def alle_quotenaenderungen_aus(self) -> None:
-        """„Alle Quotenänderungen akzeptieren" darf nie eingeschaltet sein."""
-        for el in await finder.alle_sichtbaren(self.page, self.sel.get("alle_quotenaenderungen")):
-            try:
-                if await el.is_checked():
+        """„Alle Quotenänderungen akzeptieren" muss EINDEUTIG als ausgeschaltet erkennbar sein.
+        Ist der Schalter nicht sichtbar, öffnet die App einmal die Wettschein-Einstellungen; bleibt er
+        unauffindbar oder sein Zustand unklar, wird nicht platziert."""
+        schalter = await finder.alle_sichtbaren(self.page, self.sel.get("alle_quotenaenderungen"))
+        geoeffnet = False
+        if not schalter:
+            knopf = await finder.finde(self.page, self.sel.get("wettschein_einstellungen"), timeout=2)
+            if knopf is not None:
+                await knopf.click(timeout=5000)
+                geoeffnet = True
+                await asyncio.sleep(1.0)
+                schalter = await finder.alle_sichtbaren(self.page, self.sel.get("alle_quotenaenderungen"))
+        try:
+            if not schalter:
+                raise Abbruch("Schalter „Alle Quotenänderungen akzeptieren“ nicht eindeutig erkennbar – nicht platziert "
+                              "(Selektor alle_quotenaenderungen in selektoren.yaml prüfen)")
+            for el in schalter:
+                zustand = await self._schalter_zustand(el)
+                if zustand is None:
+                    raise Abbruch("Zustand von „Alle Quotenänderungen akzeptieren“ nicht eindeutig – nicht platziert")
+                if zustand:
                     raise Abbruch("„Alle Quotenänderungen akzeptieren“ ist eingeschaltet – bitte in Tipico ausschalten")
-            except Abbruch:
-                raise
-            except Exception:  # noqa: BLE001
-                aria = await el.get_attribute("aria-checked")
-                if aria == "true":
-                    raise Abbruch("„Alle Quotenänderungen akzeptieren“ ist eingeschaltet – bitte in Tipico ausschalten")
+            self.log("Schalter „Alle Quotenänderungen akzeptieren“: aus")
+        finally:
+            if geoeffnet:
+                await self.page.keyboard.press("Escape")
+                await asyncio.sleep(0.5)
+
+    def _tipp_passt(self, beschriftung: str, tipp: str, spiel: dict) -> bool:
+        b = beschriftung.strip()
+        if tipp == "X":
+            return b.upper() == "X" or bool(re.fullmatch(r"(unentschieden|remis)", b, re.I))
+        team, anderes = (spiel["heim"], spiel["auswaerts"]) if tipp == "1" else (spiel["auswaerts"], spiel["heim"])
+        if b == tipp:
+            return True
+        return self.teams.gleich(b, team) and not self.teams.gleich(b, anderes)
+
+    async def pruefe_auswahl_zeile(self, *, spiel: dict, tipp: str, einsatz: float, quote: float | None = None) -> float:
+        """Spiel, Markt, Tipp und Quote aus DERSELBEN Wettzeile ablesen, dazu den Einsatz im Feld.
+        Jede Abweichung -> Abbruch. Liefert die Quote der Wettzeile. ``quote``: erwartete Quote (exakt)."""
+        zeilen = await finder.alle_sichtbaren(self.page, self.sel.get("auswahl_eintrag"))
+        if len(zeilen) != 1:
+            raise Abbruch(f"Wettzeile nicht eindeutig ({len(zeilen)} gefunden) – nur eine Einzelwette erlaubt")
+        text = await finder.text_von(zeilen[0])
+        if not (self.teams.kommt_vor(spiel["heim"], text) and self.teams.kommt_vor(spiel["auswaerts"], text)):
+            raise Abbruch("Spiel in der Wettzeile stimmt nicht mit der Auswahl überein")
+        if finder.treffer(text, self.sel.get("fremde_maerkte", [])):
+            raise Abbruch("Falscher Markt in der Wettzeile (nicht 3-Weg) – abgebrochen")
+        m = re.search(self.sel.get("auswahl_tipp_regex", r"(?:tipp|3-?weg|endergebnis)\s*:\s*([^\n]+)"), text, re.I)
+        if not m:
+            raise Abbruch("Markt/Tipp in der Wettzeile nicht lesbar – abgebrochen")
+        if not self._tipp_passt(m.group(1), tipp, spiel):
+            raise Abbruch(f"Falscher Tipp in der Wettzeile („{m.group(1).strip()}“ statt {TIPP_TEXT[tipp]}) – abgebrochen")
+        q_zeile = quote_aus_text(text)
+        if q_zeile is None:
+            raise Abbruch("Quote in der Wettzeile nicht lesbar – abgebrochen")
+        if quote is not None and abs(q_zeile - quote) > 1e-9:
+            raise Abbruch(f"Quote in der Wettzeile ist {q_zeile:.2f} statt {quote:.2f} – abgebrochen")
+        schein = await self.wettschein()
+        feld = await finder.finde(schein or self.page, self.sel.get("einsatz_feld"), timeout=3)
+        if feld is None:
+            raise Abbruch("Einsatzfeld nicht gefunden – abgebrochen")
+        wert = (await feld.input_value()).replace(".", ",").strip()
+        if wert not in (euro_text(einsatz), euro_text(einsatz).rstrip("0").rstrip(","), f"{einsatz:g}".replace(".", ",")):
+            raise Abbruch(f"Einsatz im Feld ist „{wert}“ statt {euro_text(einsatz)} – abgebrochen")
+        return q_zeile
 
     async def kontrolle(self, *, spiel: dict, tipp: str, einsatz: float, mindestquote: float, quote_markt: float,
                         wettsteuer: float, tagesteams: list[str] = ()) -> float:
@@ -393,14 +468,7 @@ class TipicoSeite:
             raise Abbruch(f"{n} Auswahlen auf dem Wettschein – nur eine Einzelwette erlaubt")
         if finder.treffer(text, ["re:\\bkombi(wette)?\\b.*\\b\\d+ auswahlen", "re:systemwette"]):
             raise Abbruch("Kombi- oder Systemwette auf dem Wettschein – abgebrochen")
-        quoten_im_schein = [float(x.replace(",", ".")) for x in _QUOTE.findall(text)]
-        q_schein = quote_markt if quote_markt in quoten_im_schein else None
-        if q_schein is None:
-            frisch = await self.lese_markt()
-            if frisch[tipp] in quoten_im_schein:
-                q_schein = frisch[tipp]
-        if q_schein is None:
-            raise Abbruch("Quote auf dem Wettschein nicht eindeutig – abgebrochen")
+        q_schein = await self.pruefe_auswahl_zeile(spiel=spiel, tipp=tipp, einsatz=einsatz)
         if q_schein < mindestquote - 1e-9:
             raise Abbruch("Quote gefallen")
         # Tipico zeigt eine „Gebühr“ (live: durchgestrichen 0,19 € -> 0,00 €). Maßgeblich ist der letzte Betrag.
@@ -441,29 +509,37 @@ class TipicoSeite:
         self.klick_begonnen = True
         await knopf.click(timeout=8000)
 
-    async def quotenaenderung(self, mindestquote: float, tipp: str, alte_quote: float) -> bool | None:
-        """Prüft nach dem Klick auf eine Quotenänderung.
-        True = angenommen, False = nicht angenommen (Quote zu niedrig oder
-        unklar), None = keine Änderung gemeldet."""
+    async def quotenaenderung(self, mindestquote: float, tipp: str, alte_quote: float) -> str | None:
+        """Prüft nach dem Klick auf eine Quotenänderung. Ergebnis:
+        None = keine Änderung gemeldet, "angenommen" = neue Quote >= Mindestquote angenommen,
+        "zu_niedrig" = neue Quote eindeutig unter der Mindestquote (nicht angenommen),
+        "mehrdeutig" = Meldung ohne eindeutig lesbare neue Quote bzw. ohne Annahme-Knopf (Ausgang offen)."""
         text = await self.wettschein_text() or await finder.seitentext(self.page)
         # Die feste Beschriftung „Alle Quotenänderungen akzeptieren“ ist keine Änderungsmeldung
         pruef = re.sub(r"alle quotenänderungen (akzeptieren|annehmen)", " ", text, flags=re.I)
         if not finder.treffer(pruef, self.sel.get("quotenaenderung_texte", [])):
             return None
+        # Neue Quote NUR aus der Wettzeile oder vom gewählten Quoten-Knopf lesen – nie irgendeine Zahl
+        # im Wettschein (z. B. den möglichen Gewinn)
         neue_quote = None
-        try:
-            knopf_tipp = self.page.locator(f"[data-ws-tipp='{tipp}']").first
-            if await knopf_tipp.count():
-                neue_quote = quote_aus_text(await knopf_tipp.inner_text(timeout=3000))
-        except Exception:  # noqa: BLE001
-            neue_quote = None
-        if neue_quote is None or neue_quote == alte_quote:
-            andere = sorted({float(x.replace(",", ".")) for x in _QUOTE.findall(text)} - {alte_quote})
-            plausibel = [q for q in andere if 1.01 < q < 50]
-            neue_quote = plausibel[0] if len(plausibel) == 1 else None
+        zeilen = await finder.alle_sichtbaren(self.page, self.sel.get("auswahl_eintrag"))
+        if len(zeilen) == 1:
+            q = quote_aus_text(await finder.text_von(zeilen[0]))
+            if q is not None and abs(q - alte_quote) > 1e-9:
+                neue_quote = q
         if neue_quote is None:
-            self.log("Quotenänderung gemeldet, neue Quote nicht eindeutig – nicht angenommen", "warnung")
-            return False
+            try:
+                knopf_tipp = self.page.locator(f"[data-ws-tipp='{tipp}']").first
+                if await knopf_tipp.count():
+                    q = quote_aus_text(await knopf_tipp.inner_text(timeout=3000))
+                    if q is not None and abs(q - alte_quote) > 1e-9:
+                        neue_quote = q
+            except Exception:  # noqa: BLE001
+                neue_quote = None
+        if neue_quote is None:
+            self.log("Quotenmeldung ohne eindeutig lesbare neue Quote – nicht angenommen, Ausgang wird weiter geprüft",
+                     "warnung")
+            return "mehrdeutig"
         knopf = await finder.finde(self.page, self.sel.get("quotenaenderung_annehmen"), timeout=2)
         if neue_quote >= mindestquote - 1e-9 and knopf is not None:
             self.vor_echter_aktion("Annahme der geänderten Quote")
@@ -471,9 +547,12 @@ class TipicoSeite:
             self.klick_begonnen = True
             await knopf.click(timeout=5000)
             self.angenommene_quote = neue_quote
-            return True
+            return "angenommen"
+        if neue_quote >= mindestquote - 1e-9:
+            self.log(f"Neue Quote {neue_quote:.2f} reicht, aber kein Annahme-Knopf – Ausgang wird weiter geprüft", "warnung")
+            return "mehrdeutig"
         self.log(f"Quotenänderung auf {neue_quote:.2f} unter Mindestquote {mindestquote:.2f} – nicht angenommen", "warnung")
-        return False
+        return "zu_niedrig"
 
     async def bestaetigung_abwarten(self, timeout: float | None = None) -> dict:
         """Schritt 10: nach dem Platzierungsklick auf ein EINDEUTIGES Ergebnis warten.

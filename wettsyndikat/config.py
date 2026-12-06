@@ -7,6 +7,7 @@ YAML-Dateien und nicht im Code, damit der Nutzer sie ändern kann
 from __future__ import annotations
 
 import copy
+import math
 import os
 import threading
 from pathlib import Path
@@ -193,6 +194,8 @@ class Konfig:
                 if isinstance(wert, str):
                     wert = wert.replace(",", ".")
                 v = float(wert)
+                if not math.isfinite(v):
+                    raise ValueError(f"{pfad}: keine gültige Zahl")
                 if v < 0:
                     raise ValueError(f"{pfad}: negativer Wert nicht erlaubt")
                 sauber[pfad] = round(v, 6)
@@ -227,13 +230,24 @@ class Konfig:
         return sauber
 
     def speichern(self, aenderungen: dict[str, Any]) -> None:
+        """Änderungen erst an einer Kopie vornehmen, auf die Festplatte schreiben und NUR nach erfolgreichem
+        Schreiben im laufenden Prozess wirksam machen (ein Schreibfehler ändert also nichts)."""
         with self._lock:
+            neu = copy.deepcopy(self._einstellungen)
             for pfad, wert in aenderungen.items():
-                _setze(self._einstellungen, pfad, wert)
+                _setze(neu, pfad, wert)
             tmp = self.verzeichnis / "einstellungen.yaml.tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                _yaml().dump(self._einstellungen, f)
-            os.replace(tmp, self.verzeichnis / "einstellungen.yaml")
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    _yaml().dump(neu, f)
+                os.replace(tmp, self.verzeichnis / "einstellungen.yaml")
+            except Exception:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+            self._einstellungen = neu
 
     def kopie_mit(self, aenderungen: dict[str, Any]) -> "Konfig":
         """Kopie im Speicher (für Tests)."""

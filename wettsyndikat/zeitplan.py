@@ -167,12 +167,25 @@ class Zeitplan:
         self.db.setze_spiel(spiel_id, ergebnis=erg, tore_heim=tore_heim, tore_auswaerts=tore_auswaerts)
         s = self.db.spiel(spiel_id)
         self.db.protokoll("zeitplan", f"Ergebnis: {s['heim']} {tore_heim}:{tore_auswaerts} {s['auswaerts']}", spiel_id=spiel_id)
-        for w in self.db.alle("SELECT * FROM wetten WHERE spiel_id=? AND status='platziert'", (spiel_id,)):
-            if w["quote_erhalten"] is None:
-                continue
-            gewonnen = w["tipp"] == erg
+        self.abrechnen(spiel_id)
+
+    def abrechnen(self, spiel_id: str) -> int:
+        """Platzierte, noch nicht abgerechnete Wetten eines Spiels abrechnen, sobald der Endstand vorliegt –
+        auch wenn eine Wette erst nachträglich (unklar -> platziert) geklärt wurde. Liefert die Anzahl."""
+        s = self.db.spiel(spiel_id)
+        if not s or not s["ergebnis"]:
+            return 0
+        n = 0
+        for w in self.db.alle("SELECT * FROM wetten WHERE spiel_id=? AND status='platziert' AND gewinn IS NULL",
+                              (spiel_id,)):
+            quote = w["quote_erhalten"] or w["quote_gelesen"]
+            gewonnen = w["tipp"] == s["ergebnis"]
+            if gewonnen and not quote:
+                continue                                   # Gewinn ohne Quote nicht berechenbar
             self.db.setze_wette(w["id"], ergebnis="gewonnen" if gewonnen else "verloren",
-                                gewinn=R.gewinn(w["einsatz"], w["quote_erhalten"], gewonnen))
+                                gewinn=R.gewinn(w["einsatz"], quote or 1.0, gewonnen))
+            n += 1
+        return n
 
     async def wettfenster(self) -> None:
         start = self.cfg.f("wettfenster.start_minuten_vor_anpfiff")

@@ -41,11 +41,30 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
     async def _chrome(_req: Request, ex: ChromeNichtVerbunden):
         return JSONResponse({"fehler": str(ex)}, status_code=503)
 
+    lokale_namen = {"127.0.0.1", "localhost", "[::1]"}
+
+    def _hostname(wert: str) -> str:
+        wert = (wert or "").strip().lower()
+        if wert.startswith("["):
+            return wert.split("]")[0] + "]"
+        return wert.split(":")[0]
+
     @api.middleware("http")
     async def nur_lokal(request: Request, call_next):
-        host = request.client.host if request.client else ""
-        if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+        client = request.client.host if request.client else ""
+        test = client == "testclient"
+        if client not in ("127.0.0.1", "::1", "localhost") and not test:
             return JSONResponse({"fehler": "nur lokal erreichbar"}, status_code=403)
+        # Schutz gegen DNS-Rebinding: Host muss 127.0.0.1/localhost sein
+        if _hostname(request.headers.get("host", "")) not in lokale_namen and not (test and request.headers.get("host") == "testserver"):
+            return JSONResponse({"fehler": "ungültiger Host"}, status_code=403)
+        # Schutz gegen Anfragen fremder Webseiten bei ändernden Aufrufen
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            origin = request.headers.get("origin")
+            if origin and _hostname(origin.split("://", 1)[-1]) not in lokale_namen:
+                return JSONResponse({"fehler": "fremde Herkunft abgelehnt"}, status_code=403)
+            if request.headers.get("sec-fetch-site") == "cross-site":
+                return JSONResponse({"fehler": "fremde Herkunft abgelehnt"}, status_code=403)
         return await call_next(request)
 
     # -- Seiten ----------------------------------------------------------------------------
@@ -138,7 +157,7 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
 
     @api.post("/api/wettzettel")
     async def wettzettel_neu(daten: dict = Body(...)):
-        return kern.wettzettel_hinzufuegen(daten["spiel_id"], daten.get("tipp"), bool(daten.get("uebersteuern")))
+        return kern.wettzettel_hinzufuegen(daten["spiel_id"], daten.get("tipp"), daten.get("uebersteuern") is True)
 
     @api.patch("/api/wettzettel/{wette_id}")
     async def wettzettel_aendern(wette_id: int, daten: dict = Body(...)):
@@ -151,8 +170,10 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
 
     @api.post("/api/bestaetigen")
     async def bestaetigen(daten: dict = Body(...)):
-        return kern.bestaetigen(daten.get("wette_ids") or [], probelauf=bool(daten.get("probelauf", True)),
-                                haken=bool(daten.get("haken")))
+        probelauf = daten.get("probelauf", True)
+        if not isinstance(probelauf, bool):
+            raise AppFehler("probelauf muss true oder false sein")
+        return kern.bestaetigen(daten.get("wette_ids") or [], probelauf=probelauf, haken=daten.get("haken") is True)
 
     @api.get("/api/ausfuehrung")
     async def ausfuehrung():
@@ -169,7 +190,9 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
     @api.post("/api/wette/{wette_id}/unklar_aufloesen")
     async def unklar_aufloesen(wette_id: int, daten: dict = Body(...)):
         q = daten.get("quote")
-        return kern.unklar_aufloesen(wette_id, bool(daten.get("platziert")), daten.get("wett_id"),
+        if not isinstance(daten.get("platziert"), bool):
+            raise AppFehler("platziert muss true oder false sein")
+        return kern.unklar_aufloesen(wette_id, daten["platziert"], daten.get("wett_id"),
                                      float(str(q).replace(",", ".")) if q else None)
 
     # -- NOT-AUS ----------------------------------------------------------------------------------
@@ -202,7 +225,7 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
 
     @api.post("/api/einstellungen")
     async def einstellungen_speichern(daten: dict = Body(...)):
-        return kern.einstellungen_speichern(daten.get("aenderungen") or {}, bool(daten.get("bestaetigt")))
+        return kern.einstellungen_speichern(daten.get("aenderungen") or {}, daten.get("bestaetigt") is True)
 
     @api.post("/api/gewichte/uebernehmen")
     async def gewichte():

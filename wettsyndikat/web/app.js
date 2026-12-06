@@ -140,16 +140,26 @@ function aktuelleRoute() {
   return { name: ROUTEN[name] ? name : "start", param: decodeURIComponent(rest.join("/")) };
 }
 let renderLaeuft = false;
+let renderNummer = 0;   // zuletzt angeforderte Darstellung
+let fertigNummer = 0;   // zuletzt vollständig abgeschlossene Darstellung
 async function render(still = false) {
-  if (renderLaeuft) return;
+  // Ein Wechsel der Ansicht hat immer Vorrang; nur stille Auffrischungen dürfen übersprungen werden
+  if (renderLaeuft && still) return;
+  const nummer = ++renderNummer;
   renderLaeuft = true;
   try {
     const r = aktuelleRoute();
     $$("#nav a").forEach((a) => a.classList.toggle("aktiv", a.dataset.r === r.name || (r.name === "spiel" && a.dataset.r === "spieltag")));
     if (!still) $("#inhalt").innerHTML = `<p class="leise">Lade …</p>`;
     await ROUTEN[r.name].render(r.param, still);
+    if (nummer !== renderNummer) {
+      // Veraltete Darstellung: War die neuere schon fertig, hat diese sie evtl. überschrieben -> neu zeichnen
+      if (fertigNummer === renderNummer) setTimeout(() => render(), 0);
+      return;
+    }
+    fertigNummer = nummer;
   } finally {
-    renderLaeuft = false;
+    if (nummer === renderNummer) renderLaeuft = false;
   }
 }
 function eingabeAktiv() {
