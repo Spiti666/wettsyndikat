@@ -1,6 +1,6 @@
 // Antwort-Schemata je Aufgabe (Zod v4). Beim Start in JSON Schema Draft-7 umgewandelt, nach jedem Lauf hart geprüft.
 // Alle Felder sind Pflichtfelder. Für fehlende Werte ist je nach Feld ein Leerwert vorgesehen.
-// Die fachliche Prüfung (Summe 100, max. 4 Pp je Grund, max. 8 Pp vom fairen Markt) macht danach Python.
+// Die fachliche Prüfung (Summe 100, max. 6 Pp je Grund, max. 15 Pp vom fairen Markt) macht danach Python.
 import { z } from "zod";
 
 const ausgang = z.enum(["1", "X", "2"]);
@@ -8,8 +8,8 @@ const ausgang = z.enum(["1", "X", "2"]);
 const anpassung = z.object({
   faktor: z.string().describe("Konkreter Grund der Abweichung, z. B. Ausfall eines Stammspielers"),
   ausgang: ausgang.describe("Ausgang, den die Anpassung betrifft: 1 = Heimsieg, X = Unentschieden, 2 = Auswärtssieg"),
-  prozentpunkte: z.number().min(-4).max(4)
-    .describe("Anpassung in Prozentpunkten gegenüber dem fairen Markt, höchstens ±4; positiv erhöht den Ausgang"),
+  prozentpunkte: z.number().min(-6).max(6)
+    .describe("Anpassung in Prozentpunkten gegenüber dem fairen Markt, höchstens ±6; positiv erhöht den Ausgang"),
   quelle: z.string().describe("Beleg mit Quelle; „nicht gefunden“, wenn es keinen Beleg gibt"),
   eingepreist: z.enum(["ja", "teilweise", "nein", "unklar"]),
 });

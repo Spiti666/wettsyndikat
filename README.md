@@ -4,7 +4,7 @@
 
 > Die Analysten liefern Wahrscheinlichkeiten und Begründungen. Die App berechnet daraus ihre Empfehlung. Im manuellen Betrieb setzt sie erst nach Ihrer Bestätigung und nur ab der vereinbarten Mindestquote.
 
-**Stand 12. Dezember 2026.** Die Standardkonfiguration startet im manuellen Betrieb mit ausgeschaltetem Autopilot und eingeschaltetem Probelauf. [Projektprompt](prompt.md) · [Fortschritt und Übergabe](FORTSCHRITT.md) · [Testbericht](TESTBERICHT.md)
+**Stand 12. Dezember 2026.** In der Standardkonfiguration bereitet die App die heutigen Partien automatisch vor. Die Wettentscheidung bleibt manuell. Der Wett-Autopilot ist aus und der Probelauf ist an. [Projektprompt](prompt.md) · [Fortschritt und Übergabe](FORTSCHRITT.md) · [Testbericht](TESTBERICHT.md)
 
 ### Funktionen auf einen Blick
 
@@ -12,8 +12,10 @@
 - **Vier Runden je Spiel.** Auf Analyse, Kritik und Revision folgt das Update mit beiden offiziellen Startelfen. Beginnt eine neue Analyse mit weniger als 90 Minuten Vorlauf, greift der Kaltstart.
 - **Daten mit Quelle und Uhrzeit.** FotMob liefert unter anderem Spielplan, Form, xG, Ausfälle und offizielle Startelfen. Kicker liefert die voraussichtlichen Startelfen und kann offizielle Startelfen bestätigen, wenn FotMob noch wartet. Oddsportal und Tipico liefern Referenz- und Wettquoten.
 - **Konsens, Edge, Mindestquote und Ampel** mit den Regeln E/R/S/G/Q/A/L, vollständig im Code berechnet.
+- **Tipp für jedes Spiel und Kombi-Vorschläge.** Neben der strengen Value-Ampel zeigt „Tipps & Kombis“ für jede analysierte Partie den wahrscheinlichsten Ausgang nach Statistik, Form und Aufstellung, dazu Sicherheits-, Value- und mutige Kombis mit Gesamtquote und Trefferchance.
 - **Tipico-Ausführung in 10 Schritten** mit harten Sperren im Code: Limits, eine Wette pro Spiel, Mindestquote, Abbruch bei Captcha, Login oder unbekanntem Dialog. **Probelauf** beim ersten Start an.
 - **Aufstellungsprüfung im Hintergrund.** Der Zeitplan arbeitet auch bei geschlossener Weboberfläche und ausgeschaltetem Wett-Autopilot.
+- **Automatische Vorbereitung.** Die App lädt den heutigen Spielplan und analysiert ausgewählte Partien. Eine grüne Empfehlung mit beiden bestätigten Startelfen und aktualisierten Quoten erscheint als lokaler Entwurf. Die App wartet auf Ihre Entscheidung im Wettzettel.
 - **Autopilot (optional).** Diese gesonderte Einstellung kann den Spieltag laden, analysieren und nach Abschluss einen Wettauftrag starten. Für eine manuelle Wettentscheidung bleibt sie ausgeschaltet.
 - **Weboberfläche** mit Live-Denken der Analysten und **NOT-AUS**.
 - **Logbuch** mit Schattenwetten, Schlussquote und CLV, CSV-Export und Auswertung (Brier-Score, Debatten-, Filter- und Übersteuert-Check).
@@ -75,7 +77,7 @@ Der Klon enthält das Quellpaket `wettsyndikat/daten/`. Die lokale Datenbank mit
 
 - **AGB prüfen.** Viele Buchmacher verbieten automatisierte Software in ihren AGB. Bitte prüfen Sie die AGB von Tipico und die Nutzungsbedingungen Ihrer Claude- und Gemini-Konten.
 - **Nur Spielgeld.** Laden Sie nur so viel Guthaben auf Ihr Tipico-Konto, wie das System verlieren darf, und setzen Sie **in Tipico selbst** ein niedriges Einzahlungslimit.
-- **„Keine Wette“ ist das normale Ergebnis.** Die meisten Spiele bekommen eine gelbe oder rote Ampel. Das ist gewollt.
+- **Tipp ja, Value selten.** Jedes analysierte Spiel bekommt einen Prognose-Tipp. Die strenge Value-Ampel wird trotzdem meist gelb oder rot sein: Grün heißt, dass auch die Quote einen messbaren Vorteil bietet.
 - **Der Probelauf ist am Anfang eingeschaltet.** Die App füllt den Wettschein aus, klickt aber nicht auf „Wette platzieren“, bis Sie den Probelauf bewusst ausschalten.
 - Glücksspiel kann süchtig machen. Hilfe bekommen Sie anonym und kostenlos bei der BZgA: **0800 1 37 27 00** oder auf www.check-dein-spiel.de.
 
@@ -115,7 +117,7 @@ Die lokale KI-Brücke im Ordner `bridge` verwendet Ihre Anmeldungen in Claude Co
 | **Claude** | Claude Agent SDK | Claude Code installieren und anmelden: Eingabeaufforderung öffnen, `npm install -g @anthropic-ai/claude-code`, dann `claude` starten und `/login` eingeben |
 | **Gemini** | Antigravity-CLI (`agy`) | Antigravity von Google installieren und mit dem Google-Konto anmelden (die CLI liegt danach unter `%USERPROFILE%\.gemini\bin\agy.exe`) |
 
-Ob alles klappt, zeigt die App auf dem Start-Bildschirm in der Karte **„KI-Analysten“** (Knopf „KI-Status prüfen“). Dabei öffnet sich **kein Fenster und kein Browser-Tab**.
+Die Karte **„Analysten“** auf der Übersicht zeigt Modell und Stufe. „KI-Status prüfen“ fragt die lokale Brücke ab. Der jeweilige Anbieter prüft den Login beim tatsächlichen Auftrag.
 
 Die lokalen Analysten erhalten das Datenpaket und liefern JSON nach festem Schema. **Einstellungen → Adapter je Modell** zeigt die Einstellungen `claude-opus-5-5` mit `medium` und `gemini-4-neon` mit `high`. Die Antigravity-CLI erhält `gemini-4-neon-high`. Für Claude läuft jeder Auftrag mit der konfigurierten Opus-ID.
 
@@ -133,12 +135,11 @@ Die App verwendet das eigene Chrome-Profil für **Kicker**, **Oddsportal** und *
 
 ## 4. App starten
 
-1. Falls noch nicht offen: `chrome_starten.bat` doppelklicken.
-2. **`start.bat`** doppelklicken.
-3. Die Oberfläche öffnet sich automatisch im Browser unter **http://127.0.0.1:8765/**.
-4. Beenden: das schwarze Fenster schließen (oder dort Strg+C drücken).
+1. Richten Sie beim ersten Start mit `chrome_starten.bat` das separate Profil ein und melden Sie sich bei Tipico an.
+2. Doppelklicken Sie auf **`start.bat`**. Es öffnet sich die [lokale Übersicht](http://127.0.0.1:8765/). Ein erneuter Start verwendet den bestehenden Server.
+3. Das Schließen der Webseite lässt die App im Hintergrund weiterlaufen. **NOT-AUS** stoppt die Aufgaben und beendet bei der ausgelieferten Konfiguration die App einschließlich der Überwachung, der KI-Brücke und des separaten Chrome-Profils.
 
-Startbefehl für Fortgeschrittene: `.venv\Scripts\python -m wettsyndikat`
+Die Startdatei verwendet `wettsyndikat.betrieb`. Endet der Server unerwartet mit einem Fehlercode, startet die Überwachung ihn nach fünf Sekunden erneut. Bei wiederholten Startfehlern folgen zwei weitere Versuche nach zehn und fünfzehn Sekunden. Prüfen Sie in diesem Fall `daten\betrieb.log` und `daten\konsole.log`. Nach NOT-AUS bleibt die App beendet. Für den direkten Start ohne Überwachung gibt es `.venv\Scripts\python -m wettsyndikat`.
 
 **Betrieb ohne geöffnete Weboberfläche.** Mit `--ohne-browser` startet der Dienst ohne zusätzlichen App-Tab. `autostart_einrichten.bat` kann Chrome und den lokalen Dienst bei der Windows-Anmeldung starten. Der Dienst fragt offizielle Startelfen auch im manuellen Betrieb ab. Windows hält den Rechner während der App-Laufzeit bei Inaktivität wach. Die Windows-Sitzung, die Internetverbindung und das eigene Chrome-Profil werden für den Hintergrundbetrieb benötigt.
 
@@ -148,24 +149,24 @@ Startbefehl für Fortgeschrittene: `.venv\Scripts\python -m wettsyndikat`
 
 | Schritt | Wer | Was passiert |
 |---|---|---|
-| 1. Spieltag laden | Sie klicken | Die App liest alle Spiele der 1. und 2. Bundesliga für das gewählte Datum von FotMob. Spiele, die Sie nicht analysieren wollen, wählen Sie ab. |
+| 1. Spieltag laden | App | Nach Bestätigung der Ersthinweise lädt die automatische Vorbereitung die heutigen Spiele beider Ligen von FotMob. Andere Tage können Sie selbst laden. |
 | 2. Datenpaket | App | Pro Spiel Tabelle, Form, xG/xGA, Heim-/Auswärtsbilanz, Ausfälle, Aufstellungen und Quoten mit Quelle und Uhrzeit. Für die Prognose braucht die App zwei vollständige Startelfen in der Kicker-Vorschau. |
 | 3. Runde 1 – Analyse | App | Beide Modelle erstellen unabhängig ihre Erstanalyse. |
 | 4. Runde 2 und 3 – Debatte | App | Beide Modelle prüfen gegenseitig ihre Analyse. Ein Modell übernimmt in Runde 2 die Rolle des Advocatus Diaboli. In Runde 3 revidieren beide ihre Einschätzung anhand der Kritik. |
 | 5. Runde 4 – Aufstellungen | App | Ab 45 Minuten vor Anpfiff prüft die App alle 3 Minuten die offiziellen Startelfen. Meldet FotMob noch keine, prüft sie Kicker. Erst zwei bestätigte Startelfen geben das Aufstellungsupdate und die Quotenaktualisierung frei. |
 | 6. Konsens und Ampel | App | Konsens, Edge, Streuung und Ampel rechnet die App selbst im Code, nicht eine KI. |
-| 7. Auswahl | **Sie** | Spiel, Tipp und Einsatz wählen und auf den Wettzettel legen. |
+| 7. Auswahl | **Sie** | Prüfen Sie lokale Entwürfe auf dem Wettzettel oder legen Sie selbst ein Spiel darauf. |
 | 8. Ausführung | App, nach Ihrer Bestätigung | Die App setzt jede bestätigte Wette bei Tipico und zeigt live, was passiert. |
 | 9. Nachbereitung | App | Beim Anpfiff sichert die App die Schlussquote, nach Abpfiff das Ergebnis. Alles landet im Logbuch. |
 
 **So bedienen Sie es:**
 
-1. **Start:** Auf „Verbinden“ klicken (Chrome muss laufen), dann auf „Status prüfen“ und „KI-Status prüfen“. Alles sollte grün sein.
-2. **Spieltag laden:** Datum wählen (Standard: heute) und auf „Spieltag laden“ klicken.
-3. **Spieltag** öffnen, gewünschte Spiele auswählen und auf „Analyse für ausgewählte Spiele starten“ klicken. Die App verarbeitet höchstens zwei Spiele und vier KI-Aufträge gleichzeitig. Im Spieldetail unter „Live-Denken“ sehen Sie die laufenden Antworten.
-4. Warten. Der Fortschritt der Runden 1 bis 4 erscheint als kleine Balken (grün = fertig, gelb = läuft, rot = fehlgeschlagen).
+1. **Übersicht** zeigt die nächste Aufstellungsprüfung und den Systemstatus. Die automatische Vorbereitung kontrolliert Chrome und die lokale KI-Brücke regelmäßig. Bei einer abgelaufenen Tipico-Sitzung melden Sie sich im App-Profil an.
+2. **Spieltag** wechselt zwischen gespeicherten Tagen und filtert nach Liga. Weitere Tage lassen sich unten in der Übersicht laden.
+3. Die App beginnt die heutigen ausgewählten Spiele selbstständig. Für andere Tage oder den manuellen Start verwenden Sie „Auswahl analysieren“. Es laufen höchstens zwei Spiele und vier KI-Aufträge gleichzeitig.
+4. Die nummerierten Felder zeigen den Fortschritt. Grün bedeutet fertig, Gelb laufend und Rot fehlgeschlagen. Für die spätere Runde 4 steht die erste oder letzte Prüfzeit direkt bei der Partie.
 5. Ein Klick auf ein Spiel öffnet das **Spieldetail** mit allen Zahlen, dem Regel-Check und den vollständigen Chats.
-6. **„Auf den Wettzettel“**: Tipp, Einsatz, Mindestquote und Zeitpunkt prüfen („sofort“ oder „im Wettfenster nach den Aufstellungen“).
+6. Im **Wettzettel** prüfen Sie Tipp, Einsatz, Mindestquote und Zeitpunkt. Ein unveränderter automatischer Entwurf läuft an der harten Vorfrist ab. Manuell entfernte Entwürfe legt die Vorbereitung nicht erneut an.
 7. **„Weiter zur Bestätigung“**: Der Dialog fasst alles zusammen. Erst wenn Sie den Haken „Ich bestätige diese Wetten“ setzen, wird „Jetzt bei Tipico setzen“ aktiv.
 8. **Ausführung**: Hier sehen Sie pro Wette den Status, Screenshots vom Wettschein vor dem Klick und von der Bestätigung danach, die Wett-ID, die tatsächliche Quote und die Uhrzeit.
 
@@ -179,9 +180,10 @@ Der rote **NOT-AUS**-Knopf oben rechts ist auf jedem Bildschirm sichtbar.
 
 | Bildschirm | Inhalt |
 |---|---|
-| **Start** | Chrome-Verbindung, KI-Brücke, Modelle und Stufen, Login-Status für Claude, Gemini, Tipico und FotMob, Tipico-Kontostand, Tages- und Wochenlimits sowie „Spieltag laden“. |
+| **Übersicht** | Heutige Partien, nächster Abruf, letzter Takt, Chrome, KI-Brücke, Analysten, Login-Status, Kontostand, Limits und Datumsauswahl. |
 | **Spieltag** | Ein Spiel pro Zeile: Anpfiff, Liga, Paarung, Runden-Fortschritt, Konsens 1/X/2, bester Edge mit Tipp, Ampel mit Grund, Countdown bis zum Wettfenster. Sortierbar nach Anpfiff und Edge. |
-| **Spieldetail** | Live-Denken der beiden Analysten, Quoten mit Uhrzeit, Zahlen von Claude und Gemini und Konsens, Edge, Streuung, Regel-Check, Argumente und Chatverläufe. Hier lassen sich Quoten und Ergebnisse eintragen und Spiele auf den Wettzettel legen. |
+| **Tipps & Kombis** | Für jedes analysierte Spiel der Prognose-Tipp (wahrscheinlichster Ausgang) mit Stufe stark/solide/offen, Konsens, Tipico-Quote, fairer Marktwahrscheinlichkeit, Edge und doppelter Chance. „Value“ markiert Tipps, bei denen zusätzlich alle Ampel-Regeln erfüllt sind. Darüber bis zu drei Kombi-Vorschläge. „Tipp auf den Wettzettel“ legt den Prognose-Tipp mit einer Mindestquote von 2 % unter der aktuellen Tipico-Quote ab; nicht grüne Tipps werden als „Übersteuert“ geloggt. |
+| **Spieldetail** | Startelfen mit Quelle und Stand, laufende Antworten, Quoten mit Uhrzeit, Zahlen von Claude und Gemini, Konsens, Edge, Streuung, Regel-Check und Chatverläufe. Hier lassen sich Quoten und Ergebnisse eintragen und Spiele auf den Wettzettel legen. |
 | **Wettzettel** | Pro Auswahl: Tipp, Einsatz (höchstens MAX_EINSATZ), Mindestquote (Warnung, wenn Sie sie senken), Zeitpunkt. Darunter Gesamteinsatz und Limitprüfung in Echtzeit. |
 | **Bestätigung** | Dialog mit allen Wetten, ausgeschriebenem Tipp, Einsatz, Mindestquote und möglichem Gewinn, Probelauf-Schalter und dem Haken „Ich bestätige diese Wetten“. |
 | **Ausführung** | Status je Wette (wartet, läuft, platziert, nicht platziert mit Grund), Screenshots, Wett-ID, Quote und Uhrzeit sowie ein Live-Protokoll. Hier beantworten Sie auch Rückfragen und prüfen „unklare“ Wetten. |
@@ -208,6 +210,8 @@ Der rote **NOT-AUS**-Knopf oben rechts ist auf jedem Bildschirm sichtbar.
 | **L** | Kein Limit erreicht, höchstens eine Wette pro Spiel |
 
 Die App empfiehlt höchstens einen Ausgang pro Spiel, nämlich den mit dem größten Edge unter den grünen.
+
+**Prognose-Tipps und Kombis.** Die Ampel bleibt der strenge Value-Filter. Unabhängig davon bekommt jedes analysierte Spiel einen Prognose-Tipp: den Ausgang mit der höchsten Konsens-Wahrscheinlichkeit (Stufe „stark“ ab 60 %, „solide“ ab 48 %, sonst „offen“). Die Analysten dürfen dafür bis zu 15 Prozentpunkte vom fairen Markt abweichen (höchstens 6 je Grund) und sollen Statistik, Form, Aufstellung, direkte Duelle und Belastung eigenständig bewerten. Kombis: Gesamtquote = Produkt der Tipico-Quoten, Trefferchance = Produkt der Einzelwahrscheinlichkeiten (Spiele als unabhängig angenommen), Erwartungswert = Trefferchance × Gesamtquote − 1. Die App setzt Kombis **nicht** selbst, weil die Ausführung bewusst auf geprüfte Einzelwetten beschränkt ist. Bitte stellen Sie Kombis bei Tipico selbst zusammen.
 
 **Formeln** (alle im Code, nachprüfbar):
 - Faire Wahrscheinlichkeit = (1 / Quote) / Summe aller (1 / Quote). Beispiel: 2,10 / 3,40 / 3,60 ergeben fair 45,4 % / 28,1 % / 26,5 %.
@@ -270,7 +274,7 @@ Mit dem Autopilot arbeitet die App ohne Klick, auch wenn Sie nicht am PC sitzen:
 - Im Wettsyndikat-Chrome bei tipico.de mit **„Angemeldet bleiben“** einloggen. Tipico meldet Sitzungen sonst nach einiger Zeit ab, und die App gibt nie selbst ein Passwort ein. Ist der Login weg, setzt der Autopilot nicht, und unter Ausführung steht „Bitte bei tipico.de neu einloggen“.
 - Die lokalen Logins von Claude und Gemini müssen gültig sein (Start → „KI-Status prüfen“).
 
-Was der Autopilot getan hat, steht unter **Ausführung** (Kennzeichen „Autopilot“), im **Logbuch** und auf dem Start-Bildschirm („Zuletzt: …“). Der **NOT-AUS** stoppt auch den Autopilot.
+Was der Autopilot getan hat, steht unter **Ausführung** (Kennzeichen „Autopilot“) und im **Logbuch**. Der **NOT-AUS** stoppt auch den Autopilot.
 
 ---
 
@@ -339,7 +343,8 @@ Der Standard ist der **lokale Login** über die KI-Brücke. Browser und API sind
 
 | Problem | Lösung |
 |---|---|
-| „Chrome nicht verbunden“ | `chrome_starten.bat` doppelklicken, Fenster offen lassen, auf dem Start-Bildschirm „Verbinden“ klicken. Läuft schon ein anderes Programm auf Port 9222? Dann den Rechner neu starten. |
+| Server nicht erreichbar | Eine offene Seite sperrt die Bedienung und prüft die Verbindung alle drei Sekunden. Bleibt der Hinweis stehen, `start.bat` aufrufen und `daten\betrieb.log` prüfen. |
+| „Chrome nicht verbunden“ | Die automatische Vorbereitung versucht, das vorhandene App-Profil am Standardport 9222 zu öffnen. Falls nötig `chrome_starten.bat` starten und in der Übersicht auf „Chrome verbinden“ klicken. |
 | „Bitte bei [Seite] neu einloggen“ | Im App-Chrome-Fenster auf der Seite selbst einloggen. Die App wartet bis zu 15 Minuten und macht dann weiter. |
 | Ampel Rot „Modell fehlt“ | Ein Modell hat nicht rechtzeitig (6 Minuten) oder ohne gültigen Datenblock geantwortet. Im Spieldetail stehen der Chat und der Fehler. „Analyse fortsetzen“ wiederholt nur die fehlgeschlagenen Runden. |
 | „Nutzungslimit gemeldet“ | Das Modell hat sein Kontingent erreicht. Später unter Start oder Einstellungen „zurücksetzen“. |
@@ -393,6 +398,8 @@ tipico\
 │  ├─ sperren.py     harte Sperren
 │  ├─ analyse.py     Runden 1–4, Kaltstart, Advocatus Diaboli
 │  ├─ zeitplan.py    Aufstellungen, Wettfenster, Schlussquote, Ergebnis
+│  ├─ vorbereitung.py  Tagesplan, Verbindungen und lokale Entwürfe
+│  ├─ betrieb.py     Überwachung des lokalen Servers
 │  ├─ autopilot.py   Spieltag laden, Analyse 45 Min. vor Anpfiff, automatisch setzen
 │  ├─ ki.py          Client der KI-Brücke (Start, Status, Aufträge)
 │  ├─ adapter\       Claude und Gemini: lokal (Brücke), Browser oder API

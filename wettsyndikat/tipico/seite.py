@@ -217,6 +217,25 @@ class TipicoSeite:
         return euro(m.group(1)) if m else None
 
     # -- Spiel finden (Abschnitt 7.2 Schritt 3) ----------------------------------
+    async def _team_event(self, links: list[dict], heim: str, gast: str) -> list[str]:
+        """Tipico kürzt die Ligaübersicht. Über den eindeutigen Heimvereinslink nachsehen."""
+        teamseiten = {l["href"] for l in links
+                      if re.fullmatch(r"https://sports\.tipico\.de/de/teams/[a-z0-9-]+", l["href"])
+                      and self.teams.gleich(heim, l["text"].removesuffix(" Wetten").strip())}
+        if len(teamseiten) != 1:
+            return []
+        url = teamseiten.pop()
+        await self.gehe_zu(url)
+        muster = re.compile(re.escape(url) + r"/event/[0-9]+(?:\?t=match)?")
+        for _ in range(5):
+            self.notaus.pruefen()
+            treffer = {l["href"] for l in await self.page.evaluate(_JS_LINKS)
+                       if muster.fullmatch(l["href"]) and self.teams.paarung_im_text(heim, gast, l["text"])}
+            if treffer:
+                return sorted(treffer)
+            await asyncio.sleep(1)
+        return []
+
     async def finde_spiel(self, spiel: dict, *, tagesteams: list[str] = ()) -> None:
         liga_url = self.sel.get("liga_urls", {}).get(spiel["liga"])
         if not liga_url:
@@ -234,6 +253,9 @@ class TipicoSeite:
         else:
             passend = []
         ziele = sorted({l["href"].split("#")[0] for l in passend})
+        ueber_team = not ziele
+        if ueber_team:
+            ziele = await self._team_event(links, heim, gast)
         if not ziele:
             raise Abbruch(f"Spiel {heim} – {gast} bei Tipico nicht gefunden")
         if len(ziele) > 1:
@@ -244,6 +266,10 @@ class TipicoSeite:
             raise Abbruch(f"Spiel bei Tipico nicht eindeutig ({len(ziele)} Treffer) – im Zweifel abgebrochen")
         await self.gehe_zu(ziele[0])
         kopf = await self.page.evaluate("() => (document.querySelector('main') || document.body).innerText")
+        if ueber_team:
+            liga = "2. Bundesliga" if spiel["liga"].startswith("2") else "Bundesliga"
+            if kopf.strip().split("\n", 1)[0].strip() != f"{liga}, Deutschland":
+                raise Abbruch("Wettbewerb im Spielkopf der Teamseite nicht eindeutig")
         self.pruefe_spielseite(spiel, kopf, tagesteams=tagesteams)
         self.log(f"Spiel gefunden und geprüft: {heim} – {gast}")
 

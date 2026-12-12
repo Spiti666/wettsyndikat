@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="424" height="210" viewBox="0 0 424 210" fill="none">
+  <defs>
+    <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r=".7" fill="#a2fbda" opacity=".32"/>
+    </pattern>
+    <g id="spieler">
+      <circle r="10" fill="#6ef1c2" opacity=".14"/>
+      <circle r="4.3" fill="#9dfcd8" stroke="#146456" stroke-width="1.5"/>
+    </g>
+  </defs>
+  <rect x="18" width="406" height="210" fill="url(#grid)"/>
+  <g transform="translate(255 104) rotate(-17)">
+    <g stroke="#a1f4d0" stroke-width="1.4" opacity=".4">
+      <rect x="-161" y="-99" width="322" height="198"/>
+      <circle r="34"/>
+      <circle r="2" fill="#a1f4d0"/>
+      <path d="M0 -99V99 M161 -58H106V58H161 M161 -26H142V26H161 M-161 -58H-106V58H-161 M-161 -26H-142V26H-161 M106 -22a29 29 0 0 0 0 44 M-106 -22a29 29 0 0 1 0 44"/>
+    </g>
+    <path d="M-83 -63L-42 -24L-62 27L-34 70M-42 -24L16 -51L39 0L-62 27M39 0L64 57" stroke="#96ffce" opacity=".48"/>
+    <path d="M39 0Q73 -53 132 -14 M124 -27L133 -13L116 -13" stroke="#98ffda" stroke-width="1.8" stroke-dasharray="5 5"/>
+    <use href="#spieler" x="-83" y="-63"/><use href="#spieler" x="-42" y="-24"/>
+    <use href="#spieler" x="-62" y="27"/><use href="#spieler" x="-34" y="70"/>
+    <use href="#spieler" x="16" y="-51"/><use href="#spieler" x="39"/><use href="#spieler" x="64" y="57"/>
+    <g stroke="#fff" opacity=".72" stroke-width="2" stroke-linecap="round">
+      <path d="M69 -46l8 8m-8 0 8 -8M80 10l8 8m-8 0 8 -8M6 38l8 8m-8 0 8 -8M-30 -71l8 8m-8 0 8 -8"/>
+    </g>
+  </g>
+</svg>

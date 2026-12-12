@@ -113,6 +113,10 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
     async def spieltag(datum: str | None = None):
         return kern.spieltag(datum)
 
+    @api.get("/api/tipps")
+    async def tipps(datum: str | None = None):
+        return kern.tipps(datum)
+
     @api.post("/api/spiel/{spiel_id}/auswahl")
     async def auswahl(spiel_id: str, daten: dict = Body(...)):
         kern.auswahl_setzen(spiel_id, bool(daten.get("ausgewaehlt")))
@@ -157,7 +161,8 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
 
     @api.post("/api/wettzettel")
     async def wettzettel_neu(daten: dict = Body(...)):
-        return kern.wettzettel_hinzufuegen(daten["spiel_id"], daten.get("tipp"), daten.get("uebersteuern") is True)
+        return kern.wettzettel_hinzufuegen(daten["spiel_id"], daten.get("tipp"), daten.get("uebersteuern") is True,
+                                           daten.get("prognose") is True)
 
     @api.patch("/api/wettzettel/{wette_id}")
     async def wettzettel_aendern(wette_id: int, daten: dict = Body(...)):

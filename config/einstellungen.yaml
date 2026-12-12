@@ -21,9 +21,9 @@ regeln:
   quote_min: 1.60              # [QUOTENBEREICH] untere Grenze
   quote_max: 5.00              # [QUOTENBEREICH] obere Grenze
   # Datenblock-Prüfung (Abschnitt 5.5)
-  max_pp_pro_grund: 4.0        # keine Anpassung über 4 Prozentpunkte
-  max_pp_vom_markt: 8.0        # kein Ausgang mehr als 8 Prozentpunkte vom fairen Markt
-  toleranz_markt_pp: 0.1       # Rundungstoleranz für die 8-Punkte-Regel
+  max_pp_pro_grund: 6.0        # keine Anpassung über 6 Prozentpunkte
+  max_pp_vom_markt: 15.0       # kein Ausgang mehr als 15 Prozentpunkte vom fairen Markt (eigene Einschätzung erlaubt)
+  toleranz_markt_pp: 0.1       # Rundungstoleranz für die Markt-Abweichungsregel
   summen_toleranz: 0.5         # Summe 100 mit höchstens 0,5 Abweichung
   # Regel G: Ähnlichkeit, ab der zwei Modelle „denselben Grund" nennen (0..1)
   grund_aehnlichkeit: 0.34
@@ -48,6 +48,11 @@ ablauf:
   seiten_pause_sek: 2.5          # Pause nach jedem Seitenwechsel bei Tipico (ruhiges Tempo)
 
 probelauf: true                  # [PROBELAUF] an: alles bis zum ausgefüllten Wettschein, kein Klick auf „Wette platzieren"
+
+# Tagesprogramm bis zur manuellen Bestätigung. Erteilt niemals einen Wettauftrag.
+vorbereitung:
+  aktiv: true
+  tipico_anmeldung: true         # vorhandene Chrome-Sitzung über „Anmelden“ wiederaufnehmen
 
 # Autopilot: arbeitet ohne Klick, auch wenn niemand am PC sitzt (Spieltag laden, analysieren, setzen).
 # Alle harten Sperren (grenzen.*) und der Probelauf-Schalter gelten unverändert.

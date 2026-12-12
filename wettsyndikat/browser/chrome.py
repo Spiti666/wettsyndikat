@@ -1,15 +1,18 @@
 """Verbindung zum eigenen, eingeloggten Chrome des Nutzers (Abschnitt 1.2).
 
-Die App startet KEINEN frischen Browser. Sie verbindet sich über die
-Remote-Debugging-Schnittstelle (CDP) mit dem Chrome, den der Nutzer mit
-``chrome_starten.bat`` geöffnet hat, und nutzt dessen Sitzungen. Passwörter,
+Die App verbindet sich über CDP mit dem eigenen Profil von
+``chrome_starten.bat``. Bei Verbindungsverlust darf sie unter Windows
+genau dieses vorhandene Profil erneut öffnen. Passwörter,
 Cookies oder Zahlungsdaten liest oder speichert die App nicht.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
+import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -41,6 +44,7 @@ class Chrome:
         self.context: BrowserContext | None = None
         self._eigene: set[Page] = set()
         self._verbinde_lock = asyncio.Lock()
+        self._start_ab = 0.0
         # Nur ein Tab tippt gleichzeitig: Fokus und Tastatureingaben sind pro
         # Fenster, deshalb wird das Einfügen von Prompts serialisiert.
         self.eingabe_lock = asyncio.Lock()
@@ -50,6 +54,37 @@ class Chrome:
     @property
     def verbunden(self) -> bool:
         return self.browser is not None and self.browser.is_connected()
+
+    async def wiederverbinden(self) -> bool:
+        """Nur das bekannte lokale App-Profil starten, nie ein fremdes Profil übernehmen."""
+        self.notaus.pruefen()
+        if await self.verbinden():
+            return True
+        if (os.name != "nt" or self.cfg.e("chrome.cdp_url") != "http://127.0.0.1:9222"
+                or time.monotonic() < self._start_ab or not os.getenv("LOCALAPPDATA")):
+            return False
+        profil = Path(os.environ["LOCALAPPDATA"]) / "Wettsyndikat" / "ChromeProfil"
+        exe = next((p for key in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
+                    if os.getenv(key) and (p := Path(os.environ[key]) / "Google/Chrome/Application/chrome.exe").is_file()), None)
+        if not exe or not profil.is_dir():
+            return False
+        self._start_ab = time.monotonic() + 120
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", 9222), timeout=2)
+        except ConnectionRefusedError:
+            pass
+        except OSError:
+            return False
+        else:
+            writer.close()
+            return False  # Port belegt, Chrome startet noch oder ein anderer Dienst antwortet.
+        self.notaus.pruefen()
+        log.info("Öffne das vorhandene Wettsyndikat-Chrome-Profil erneut")
+        subprocess.Popen([str(exe), "--remote-debugging-port=9222", f"--user-data-dir={profil}",
+                          "--no-first-run", "--no-default-browser-check", "--start-minimized", "about:blank"])
+        await asyncio.sleep(3)
+        self.notaus.pruefen()
+        return await self.verbinden()
 
     async def verbinden(self) -> bool:
         async with self._verbinde_lock:
@@ -71,6 +106,12 @@ class Chrome:
                 self.context = None
                 self.letzter_fehler = f"{type(ex).__name__}: {str(ex).splitlines()[0][:200]}"
                 log.warning("Chrome-Verbindung fehlgeschlagen: %s", self.letzter_fehler)
+                if self._pw is not None:
+                    try:
+                        await self._pw.stop()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self._pw = None
                 return False
 
     async def sicher_verbunden(self) -> BrowserContext:

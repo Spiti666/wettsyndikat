@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 
 from .. import zeit
 from ..browser.chrome import Chrome, ChromeNichtVerbunden
@@ -31,6 +32,7 @@ from ..notaus import NotAus, NotAusAktiv
 from ..sperren import SperreVerletzt, pruefe_wette, pruefe_wettfenster
 from ..teams import TeamZuordnung
 from .seite import TIPP_TEXT, Abbruch, TipicoSeite, VorKlickGestoppt
+from .sitzung import TipicoSitzung
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +45,7 @@ class TipicoAusfuehrung:
         self.notaus = notaus
         self.teams = teams
         self._lock = asyncio.Lock()  # immer nur eine Wette gleichzeitig
+        self._sitzung = TipicoSitzung()
         self.wartet_auf_nutzer: str | None = None
 
     def _tagesteams(self, spiel: dict) -> list[str]:
@@ -264,9 +267,11 @@ class TipicoAusfuehrung:
         finally:
             await self.chrome.schliessen(page)
 
-    async def status(self) -> dict:
-        """Login-Status und Kontostand (nur gelesen) für den Start-Bildschirm."""
-        vorhanden = self.chrome.vorhandener_tab("tipico.de")
+    async def status(self, *, anmelden: Callable[[], bool] | None = None) -> dict:
+        """Nur die Vorbereitung darf die Sitzung wiederaufnehmen. Die Diagnose bleibt lesend."""
+        self.notaus.pruefen()
+        erneuern = anmelden is not None and anmelden() and not self._lock.locked()
+        vorhanden = None if erneuern else self.chrome.vorhandener_tab("tipico.de")
         if vorhanden is not None:
             # offenen Tab des Nutzers nur ansehen – keine Navigation, kein neuer Tab
             seite = TipicoSeite(vorhanden, self.cfg, self.db, self.notaus, self.teams)
@@ -275,6 +280,8 @@ class TipicoAusfuehrung:
         page = await self.chrome.neue_seite()
         try:
             seite = TipicoSeite(page, self.cfg, self.db, self.notaus, self.teams)
+            if erneuern:
+                return await self._sitzung.pruefen(seite, lambda: anmelden() and not self._lock.locked())
             await seite.gehe_zu(self.cfg.sel("tipico.start_url"))
             ok = await seite.eingeloggt()
             stand = await seite.kontostand() if ok else None

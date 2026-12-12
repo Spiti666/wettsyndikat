@@ -32,6 +32,7 @@ class Zeitplan:
         self._aufstellung_geprueft: dict[str, float] = {}
         self._ergebnis_geprueft: dict[str, float] = {}
         self._schluss_versuche: dict[str, int] = {}
+        self.letzte_pruefung: dict[str, str] = {}
         self.letzter_takt: str | None = None
 
     def starten(self) -> None:
@@ -59,58 +60,7 @@ class Zeitplan:
 
     async def takt(self) -> None:
         self.letzter_takt = zeit.iso(zeit.jetzt())
-        jetzt = time.monotonic()
-        min_vor = self.cfg.f("wettfenster.min_minuten_vor_anpfiff")
-        ab_min = self.cfg.f("ablauf.aufstellung_pruefen_ab_min")
-        intervall = self.cfg.f("ablauf.aufstellung_intervall_min") * 60
-        for s in self._relevante_spiele():
-            sid = s["id"]
-            bis = zeit.minuten_bis(s["anpfiff"])
-            analysiert = s["analyse_status"] not in ("neu", "abgewaehlt")
-
-            # Aufstellungen ab dem eingestellten Zeitpunkt prüfen
-            if (analysiert and not s["aufstellungen_offiziell"] and -5 < bis <= ab_min
-                    and jetzt - self._aufstellung_geprueft.get(sid, 0) >= intervall):
-                self._aufstellung_geprueft[sid] = jetzt
-                auf, stand = await self.app.analyse.offizielle_aufstellung_lesen(s)
-                if auf and auf.get("offiziell"):
-                    self.db.setze_spiel(sid, aufstellungen_offiziell=1, aufstellungen_zeit=stand)
-                    quelle = "Kicker" if auf.get("quelle") == "kicker.de" else "FotMob"
-                    self.db.protokoll("zeitplan", f"Offizielle Aufstellungen von {quelle}: {s['heim']} – {s['auswaerts']}",
-                                      spiel_id=sid)
-                    s = self.db.spiel(sid)
-
-            if (s["analyse_status"] == "warte_aufstellung" and s["aufstellungen_offiziell"]
-                    and not self.app.analyse.laeuft(sid) and bis > min_vor):
-                self.app.analyse.starte_runde_4(sid)
-
-            # Frist: laufende Analyse kurz vor Anpfiff -> unvollständig
-            if bis <= min_vor and s["analyse_status"] in LAUFEND:
-                task = self.app.analyse.aufgaben.get(sid)
-                if task and not task.done():
-                    task.cancel()
-                self.db.setze_spiel(sid, analyse_status="unvollstaendig", hinweis="Analyse unvollständig: Anpfiff zu nah")
-                ampel.bewerte(self.db, self.cfg, sid)
-            if bis <= min_vor and s["analyse_status"] == "warte_aufstellung":
-                self.db.setze_spiel(sid, analyse_status="unvollstaendig",
-                                    hinweis="Analyse unvollständig: offizielle Aufstellungen kamen zu spät")
-                ampel.bewerte(self.db, self.cfg, sid)
-
-            # Schlussquote beim Anpfiff
-            schluss_min = self.cfg.f("ablauf.schlussquote_minuten_vor_anpfiff")
-            if (analysiert and s["schluss_zeit"] is None and -10 < bis <= schluss_min
-                    and self._schluss_versuche.get(sid, 0) < 4):
-                self._schluss_versuche[sid] = self._schluss_versuche.get(sid, 0) + 1
-                await self.schlussquote(s)
-
-            # Ergebnis nach Abpfiff
-            ab = self.cfg.f("ablauf.ergebnis_pruefen_ab_min")
-            iv = self.cfg.f("ablauf.ergebnis_intervall_min") * 60
-            if analysiert and s["ergebnis"] is None and bis <= -ab and bis > -60 * 24 * 7 \
-                    and jetzt - self._ergebnis_geprueft.get(sid, 0) >= iv:
-                self._ergebnis_geprueft[sid] = jetzt
-                await self.ergebnis(s)
-
+        await asyncio.gather(*(self._pruefen(s) for s in self._relevante_spiele()))
         await self.wettfenster()
         try:
             await self.app.autopilot.takt()
@@ -118,6 +68,72 @@ class Zeitplan:
             raise
         except Exception:  # noqa: BLE001
             log.exception("Fehler im Autopilot")
+
+    async def _pruefen(self, s: dict) -> None:
+        try:
+            self.app.vorbereitung.takt(s)
+            await self._spiel(s)
+        except (NotAusAktiv, asyncio.CancelledError):
+            raise
+        except Exception as ex:
+            log.exception("Zeitplan für %s fehlgeschlagen", s["id"])
+            self.db.protokoll("zeitplan", f"Prüfung fehlgeschlagen ({type(ex).__name__})",
+                              spiel_id=s["id"], stufe="warnung")
+
+    async def _spiel(self, s: dict) -> None:
+        jetzt = time.monotonic()
+        min_vor = self.cfg.f("wettfenster.min_minuten_vor_anpfiff")
+        ab_min = self.cfg.f("ablauf.aufstellung_pruefen_ab_min")
+        intervall = self.cfg.f("ablauf.aufstellung_intervall_min") * 60
+        sid = s["id"]
+        bis = zeit.minuten_bis(s["anpfiff"])
+        analysiert = s["analyse_status"] not in ("neu", "abgewaehlt")
+
+        # Aufstellungen ab dem eingestellten Zeitpunkt prüfen
+        if (analysiert and s["ausgewaehlt"] and not s["aufstellungen_offiziell"] and min_vor < bis <= ab_min
+                and jetzt - self._aufstellung_geprueft.get(sid, -intervall) >= intervall):
+            self._aufstellung_geprueft[sid] = jetzt
+            self.letzte_pruefung[sid] = zeit.iso(zeit.jetzt())
+            auf, stand = await asyncio.wait_for(self.app.analyse.offizielle_aufstellung_lesen(s), 75)
+            s = self.db.spiel(sid)
+            bis = zeit.minuten_bis(s["anpfiff"])
+            if auf and auf.get("offiziell"):
+                self.db.setze_spiel(sid, aufstellungen_offiziell=1, aufstellungen_zeit=stand)
+                quelle = "Kicker" if auf.get("quelle") == "kicker.de" else "FotMob"
+                self.db.protokoll("zeitplan", f"Offizielle Aufstellungen von {quelle}: {s['heim']} – {s['auswaerts']}",
+                                  spiel_id=sid)
+                s = self.db.spiel(sid)
+
+        if (s["ausgewaehlt"] and s["analyse_status"] == "warte_aufstellung" and s["aufstellungen_offiziell"]
+                and not self.app.analyse.laeuft(sid) and bis > min_vor):
+            self.app.analyse.starte_runde_4(sid)
+
+        # Frist: laufende Analyse kurz vor Anpfiff -> unvollständig
+        if bis <= min_vor and s["analyse_status"] in LAUFEND:
+            task = self.app.analyse.aufgaben.get(sid)
+            if task and not task.done():
+                task.cancel()
+            self.db.setze_spiel(sid, analyse_status="unvollstaendig", hinweis="Analyse unvollständig: Anpfiff zu nah")
+            ampel.bewerte(self.db, self.cfg, sid)
+        if bis <= min_vor and s["analyse_status"] == "warte_aufstellung":
+            self.db.setze_spiel(sid, analyse_status="unvollstaendig",
+                                hinweis="Analyse unvollständig: offizielle Aufstellungen kamen zu spät")
+            ampel.bewerte(self.db, self.cfg, sid)
+
+        # Schlussquote beim Anpfiff
+        schluss_min = self.cfg.f("ablauf.schlussquote_minuten_vor_anpfiff")
+        if (analysiert and s["schluss_zeit"] is None and -10 < bis <= schluss_min
+                and self._schluss_versuche.get(sid, 0) < 4):
+            self._schluss_versuche[sid] = self._schluss_versuche.get(sid, 0) + 1
+            await self.schlussquote(s)
+
+        # Ergebnis nach Abpfiff
+        ab = self.cfg.f("ablauf.ergebnis_pruefen_ab_min")
+        iv = self.cfg.f("ablauf.ergebnis_intervall_min") * 60
+        if analysiert and s["ergebnis"] is None and bis <= -ab and bis > -60 * 24 * 7 \
+                and jetzt - self._ergebnis_geprueft.get(sid, 0) >= iv:
+            self._ergebnis_geprueft[sid] = jetzt
+            await self.ergebnis(s)
 
     async def schlussquote(self, s: dict) -> None:
         try:

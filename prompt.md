@@ -6,6 +6,7 @@ Du arbeitest am bestehenden Projekt Wettsyndikat im geöffneten Repository. Wett
 
 - Bereite die gewünschten Partien mit Referenzquote, Tipico-Quote, FotMob-Daten und den Kicker-Vorschauen vor. Ein Spieltag in der Oberfläche entspricht einem Datum. Ein ganzes Wochenende umfasst daher mehrere Tage.
 - Der Nutzer entscheidet über Tipp, Einsatz und Mindestquote. „Setzen“, die verbindliche Bestätigung und das Auflösen einer nicht eindeutig nachweisbaren Wette bleiben beim Nutzer. Der Benutzerwunsch für den aktuellen Betrieb ist manueller Modus mit ausgeschaltetem Autopilot.
+- `vorbereitung.aktiv` lädt heute anstehende Partien beider Ligen und beginnt ausgewählte Analysen automatisch. Eine abgeschlossene grüne Empfehlung mit offiziellen Startelfen und beiden aktualisierten Quoten darf einmalig als lokaler Entwurf erscheinen. Die Vorbereitung darf selbst weder bestätigen noch an Tipico übermitteln. Ein entfernter Entwurf bleibt entfernt.
 - Nutze für Arbeiten an der Ausführung die vorhandenen Testseiten, simulierte Modelle und eine temporäre Datenbank. Live-Prüfungen im Wettkonto beschränken sich auf den freigegebenen lesenden Umfang. Die App verwendet das dedizierte Wettsyndikat-Chrome-Profil für Tipico.
 - Prüfe vor Änderungen den aktuellen Git-Stand und lies die relevanten Module. Respektiere vorhandene Arbeitskopie-Änderungen und lokale Betriebsdaten. Unter `daten/` liegen SQLite, Protokolle und Screenshots. `wettsyndikat/daten/` ist das versionierte Python-Quellpaket.
 
@@ -39,7 +40,7 @@ Der Kaltstart gilt bei einer neu begonnenen Analyse mit unter 90 Minuten bis zum
 
 - Faire Marktwahrscheinlichkeit je Ausgang `a` ist `(1 / Referenzquote[a]) / Σ(1 / Referenzquote)`. Der Konsens ist das gewichtete Mittel der Modellwahrscheinlichkeiten. Die Streuung ist der Abstand zwischen größter und kleinster Schätzung je Ausgang.
 - `Edge = p_Konsens × Tipicoquote × (1 − Wettsteuer) − 1`. Mindestquote ist `(1 + Mindest-Edge) / (p_Konsens × (1 − Wettsteuer))`, auf den nächsten Cent aufgerundet. Die aktuelle Steuerannahme steht in der Konfiguration.
-- Die Datenblöcke sind JSON zwischen `DATENBLOCK START` und `DATENBLOCK ENDE`. Prüfe Modell, Spiel, Runde, die drei Ausgänge und die Summe nahe 100 %. Die konfigurierte Grenze beträgt 4 Prozentpunkte je Grund und 8 je Ausgang gegenüber dem Markt. Bei einem ungültigen Block fragt die App einmal nach.
+- Die Datenblöcke sind JSON zwischen `DATENBLOCK START` und `DATENBLOCK ENDE`. Prüfe Modell, Spiel, Runde, die drei Ausgänge und die Summe nahe 100 %. Die konfigurierte Grenze beträgt 6 Prozentpunkte je Grund und 15 je Ausgang gegenüber dem Markt. Bei einem ungültigen Block fragt die App einmal nach.
 - **Grün** erfordert E, R, S, G, Q, A und L für denselben Ausgang. **Gelb** steht unter anderem für ausstehende Runden, Aufstellungen oder Quoten. **Rot** benennt die erste verletzte Regel oder eine fehlgeschlagene beziehungsweise unvollständige Analyse.
 
 | Regel | Bedingung im Standardbetrieb |
@@ -52,7 +53,7 @@ Der Kaltstart gilt bei einer neu begonnenen Analyse mit unter 90 Minuten bis zum
 | A | Die erforderlichen Runden beider Modelle sind abgeschlossen und berücksichtigen die offiziellen Aufstellungen. |
 | L | Wette innerhalb der Limits und Spiel für eine Einzelwette verfügbar. |
 
-Wenn mehrere Ausgänge grün sind, schlägt die App den mit dem größten Edge vor. Das Logbuch erfasst auch Spiele ohne Wette und kann eine Schattenwette abbilden. Die Nachbereitung verwendet Schlussquote, Ergebnis, Closing Line Value (CLV) und Brier-Score. Neue Brier-Gewichtsvorschläge berücksichtigen abgeschlossene Auswertungen der aktuellen Modellbesetzung und erfordern eine Bestätigung.
+Wenn mehrere Ausgänge grün sind, schlägt die App den mit dem größten Edge vor. Zusätzlich bekommt jedes analysierte Spiel einen Prognose-Tipp (wahrscheinlichster Konsens-Ausgang) und die Ansicht „Tipps & Kombis“ schlägt Kombis vor (`wettsyndikat/tipps.py`). Kombis werden nur angezeigt, die Ausführung bleibt bei Einzelwetten. Das Logbuch erfasst auch Spiele ohne Wette und kann eine Schattenwette abbilden. Die Nachbereitung verwendet Schlussquote, Ergebnis, Closing Line Value (CLV) und Brier-Score. Neue Brier-Gewichtsvorschläge berücksichtigen abgeschlossene Auswertungen der aktuellen Modellbesetzung und erfordern eine Bestätigung.
 
 ## Kontrolle bei Tipico
 
@@ -65,10 +66,10 @@ Wenn mehrere Ausgänge grün sind, schlägt die App den mit dem größten Edge v
 
 | Bereich | Einstieg |
 | --- | --- |
-| Lokaler Dienst und Oberfläche | `wettsyndikat/__main__.py`, `server.py`, `app.py`, `web/` |
+| Lokaler Dienst und Oberfläche | `wettsyndikat/betrieb.py`, `__main__.py`, `server.py`, `app.py`, `web/` |
 | Modelle und Antwortschema | `wettsyndikat/ki.py`, `adapter/lokal.py`, `bridge/server.mjs`, `bridge/gemini.mjs`, `bridge/schemas.mjs` |
 | Daten und Zuordnung | `wettsyndikat/daten/fotmob.py`, `kicker.py`, `oddsportal.py`, `paket.py`, `config/teams.yaml`, `config/selektoren.yaml` |
-| Runden und Zeitplan | `wettsyndikat/analyse.py`, `zeitplan.py`, `config/prompts.yaml` |
+| Runden und Zeitplan | `wettsyndikat/analyse.py`, `zeitplan.py`, `vorbereitung.py`, `config/prompts.yaml` |
 | Validierung, Formeln, Regeln | `wettsyndikat/datenblock.py`, `rechnung.py`, `ampel.py` |
 | Wetten, Betriebssperren, Verlauf | `wettsyndikat/tipico/`, `sperren.py`, `notaus.py`, `autopilot.py`, `db.py`, `auswertung.py` |
 
@@ -77,7 +78,7 @@ Installation über `installieren.bat` mit Python 3.12 und Node.js. Die lokale KI
 Der Zeitplan läuft im lokalen Dienst auch bei geschlossener Weboberfläche und ausgeschaltetem Wett-Autopilot. Unter Windows beantragt die App während der Laufzeit Schutz vor automatischem Standby. Der PC, die angemeldete Windows-Sitzung, die Internetverbindung und das Chrome-Profil für den Kicker-Abruf bleiben in Betrieb.
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m wettsyndikat --ohne-browser
+.\.venv\Scripts\pythonw.exe -B -m wettsyndikat.betrieb --ohne-browser
 .\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider
 node --check bridge/server.mjs
 node --check wettsyndikat/web/app.js

@@ -104,7 +104,10 @@ async def test_autopilot_gruen_mindestquote_nicht_unter_der_ampel(cfg, db, monke
 # -- Lokale Schnittstelle ----------------------------------------------------------------------------
 @pytest.fixture
 def client(cfg, db):
-    with TestClient(__import__("wettsyndikat.server", fromlist=["x"]).erstelle_app(App(cfg, db))) as c:
+    from unittest.mock import AsyncMock
+    kern = App(cfg, db)
+    kern.chrome.verbinden = AsyncMock(return_value=False)
+    with TestClient(__import__("wettsyndikat.server", fromlist=["x"]).erstelle_app(kern)) as c:
         yield c
 
 

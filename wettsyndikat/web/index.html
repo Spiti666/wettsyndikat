@@ -4,29 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Wettsyndikat</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1l7 7-7 7-7-7z' fill='%231f4fd1'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css">
+  <meta name="theme-color" content="#102728">
+  <link rel="icon" href="/static/marke.svg">
+  <link rel="stylesheet" href="/static/style.css?v=1212">
 </head>
 <body>
   <header class="kopf">
-    <div class="marke">
-      <span class="logo">◆</span>
+    <a class="marke" href="#/start">
+      <img src="/static/marke.svg" width="32" height="32" alt="">
       <span>Wettsyndikat</span>
-      <span id="probelauf-flag" class="flag" hidden>PROBELAUF</span>
-      <span id="autopilot-flag" class="flag auto" hidden>AUTOPILOT</span>
-    </div>
-    <nav id="nav">
-      <a href="#/start" data-r="start">Start</a>
+    </a>
+    <nav id="nav" aria-label="Hauptmenü">
+      <a href="#/start" data-r="start">Übersicht</a>
       <a href="#/spieltag" data-r="spieltag">Spieltag</a>
+      <a href="#/tipps" data-r="tipps">Tipps &amp; Kombis</a>
       <a href="#/wettzettel" data-r="wettzettel">Wettzettel <span id="zettel-zahl" class="badge" hidden></span></a>
       <a href="#/ausfuehrung" data-r="ausfuehrung">Ausführung <span id="ausf-zahl" class="badge warn" hidden></span></a>
       <a href="#/logbuch" data-r="logbuch">Logbuch</a>
       <a href="#/auswertung" data-r="auswertung">Auswertung</a>
       <a href="#/einstellungen" data-r="einstellungen">Einstellungen</a>
     </nav>
-    <button id="notaus" class="notaus" title="Stoppt sofort jede Browser-Aktion, jede Analyse und jeden Zeitplan">NOT-AUS</button>
+    <div class="kopf-status">
+      <span id="probelauf-flag" class="flag" hidden>Probelauf</span>
+      <span id="autopilot-flag" class="flag auto" hidden>Autopilot</span>
+      <button id="notaus" class="notaus" title="Stoppt sofort jede Browser-Aktion, jede Analyse und jeden Zeitplan">NOT-AUS</button>
+    </div>
   </header>
 
+  <div id="offline" role="alert" class="band rot" hidden>
+    <strong>Server nicht erreichbar</strong>
+    <span>Die Anzeige ist eingefroren. Neuer Versuch alle 3 Sekunden. Falls die App beendet ist, öffnen Sie start.bat.</span>
+  </div>
   <div id="notaus-band" class="band rot" hidden>
     <strong>NOT-AUS aktiv.</strong> Alle Browser-Aktionen, Analysen und Zeitpläne sind gestoppt.
     <button id="freigeben" class="btn">Freigeben</button>
@@ -40,8 +48,8 @@
       <div id="modal-inhalt"></div>
     </div>
   </div>
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=1212"></script>
 </body>
 </html>

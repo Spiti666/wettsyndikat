@@ -1,5 +1,14 @@
 # Testbericht – Wettsyndikat
 
+## Lokale Erweiterung am 12. Dezember 2026
+
+- **Tipps & Kombis:** `tests/test_16_tipps.py` prüft Prognose-Tipp ohne Value, Rückfall auf Runde 1, Value-Markierung, Kombi-Rechnung (Produkt von Quote und Trefferchance, kein Spiel doppelt, Mini-Quoten unter 1,15 ausgeschlossen) sowie API und Prognose-Tipp auf dem Wettzettel (Mindestquote Tipico minus 2 %). Der Lauf ohne die Chrome-Simulationen (`test_7`, `test_8`, `test_9`) bestand mit **154 Tests**. Die Tipico-Ausführung wurde dafür nicht verändert.
+
+- **163 Tests bestanden** im vollständigen Lauf vor den letzten Ergänzungen. Die Warnungen betrafen Starlettes TestClient und das Schließen von Windows-Prozesstransporten.
+- **126 Tests bestanden** bei der anschließenden Prüfung ohne die Module für Tipico- und Chat-Simulationen. Die UI-Tests prüften zusätzlich die mobile Übersicht und die Rückkehr nach einer unterbrochenen Statusverbindung. Die Zeitstempel im simulierten Spiel und in der Testdatenbank verwenden dieselbe Testuhr.
+- **28 Tests bestanden** nach dem Ergänzen der Tipico-Teamseite als Ersatzweg. Darin enthalten sind fünf neue Tests zur Spielsuche, unter anderem falsche Liga, zweite Mannschaft, fremde Seite und mehrere Treffer. Der Testbestand umfasst aktuell 175 Tests. Die Teilläufe überschneiden sich.
+- Im laufenden System wurden zwei Serverneustarts, ein Doppelstart, die Wiederverbindung einer geöffneten Seite und die aktuellen Quoten beider Anbieter für 15 Spiele geprüft. Der Zeitplan startete die Aufstellungsprüfung am 12. Dezember um 12:15 Uhr selbstständig. Bei Braunschweig–Karlsruhe wartete die App nach einer einzelnen Heimelf bis zur zweiten Abfrage um 12:18 Uhr. Um 12:19 Uhr lagen für alle drei 13-Uhr-Spiele je 22 offizielle Kicker-Starter und zwei gültige Antworten für Runde 4 vor. Alle drei Ampeln waren rot. Es wurde kein Wettauftrag an Tipico gesendet.
+
 ## Stand zur GitHub-Übergabe am 12. Dezember 2026
 
 - **151 Tests bestanden** im vollständigen Lauf vom 11. Dezember. Die abschließende gezielte Prüfung der betroffenen Module bestand mit **44 Tests**. Der vollständige Lauf meldete Warnungen zur Starlette-Schnittstelle und zur Windows-Transportbereinigung.

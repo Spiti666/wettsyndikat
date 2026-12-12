@@ -70,7 +70,7 @@ class Analyse:
         return t is not None and not t.done()
 
     # -- Schritt 1: Spieltag laden --------------------------------------------------
-    async def spieltag_laden(self, datum) -> list[dict]:
+    async def spieltag_laden(self, datum, *, anzeigen: bool = True) -> list[dict]:
         spiele = await self.fotmob.spieltag(datum)
         jetzt = jetzt_utc()
         for i, s in enumerate(spiele):
@@ -88,7 +88,8 @@ class Analyse:
                                     datum=zeit.datum_lokal(s["anpfiff"]).isoformat())
             if s["gestartet"] and (vorhanden is None or vorhanden["analyse_status"] == "neu"):
                 self.db.setze_spiel(s["id"], ausgewaehlt=0, hinweis="bereits angepfiffen")
-        self.db.setze_zustand("spieltag", datum.isoformat())
+        if anzeigen:
+            self.db.setze_zustand("spieltag", datum.isoformat())
         self._log(None, f"Spieltag {datum:%d.%m.%Y} geladen: {len(spiele)} Spiele")
         return self.db.spiele_am(datum.isoformat())
 
@@ -397,7 +398,8 @@ class Analyse:
         except (NotAusAktiv, asyncio.CancelledError):
             sp = self.db.spiel(spiel_id)
             if sp and sp["analyse_status"] in LAUFEND:
-                self.db.setze_spiel(spiel_id, analyse_status="abgebrochen", hinweis="durch NOT-AUS gestoppt")
+                hinweis = "Server beendet" if self.notaus.grund == "Server beendet" else "durch NOT-AUS gestoppt"
+                self.db.setze_spiel(spiel_id, analyse_status="abgebrochen", hinweis=hinweis)
             raise
         except Exception as ex:  # noqa: BLE001
             log.exception("Analyse %s fehlgeschlagen", spiel_id)
@@ -487,10 +489,10 @@ class Analyse:
         sid = spiel["id"]
         offiziell = bool((daten.get("aufstellung") or {}).get("offiziell"))
         async with self.sem:
-            self._status(sid, "r1+4", "Kaltstart: Runde 1+4 – Analyse mit Aufstellungen")
+            self._status(sid, "r1+4", "Kaltstart mit Startelfen" if offiziell else "Kaltstart ohne offizielle Startelfen")
             self.db.setze_spiel(sid, r1_mit_aufstellung=1 if offiziell else 0)
-            if not await self._runde_alle(spiel, "1+4", self._runde1_prompts(spiel, paket, fair, kalt=True),
-                                          datenblock_runden=(1, 4), fair=fair):
+            if not await self._runde_alle(spiel, "1+4", self._runde1_prompts(spiel, paket, fair, kalt=offiziell),
+                                          datenblock_runden=(1, 4) if offiziell else (1,), fair=fair):
                 self._status(sid, "fehler", "Modell fehlt")
                 return
         async with self.sem:
@@ -534,8 +536,14 @@ class Analyse:
             else:
                 self._status(spiel_id, "warte_aufstellung", "Runde 4 nicht rechtzeitig fertig")
         except (NotAusAktiv, asyncio.CancelledError):
-            self.db.setze_spiel(spiel_id, hinweis="Runde 4 durch NOT-AUS gestoppt")
+            sp = self.db.spiel(spiel_id)
+            if sp and sp["analyse_status"] in ("r4", "warte_aufstellung"):
+                hinweis = "Server beendet" if self.notaus.grund == "Server beendet" else "Runde 4 durch NOT-AUS gestoppt"
+                self.db.setze_spiel(spiel_id, analyse_status="abgebrochen", hinweis=hinweis)
             raise
+        except Exception as ex:  # noqa: BLE001
+            log.exception("Runde 4 für %s fehlgeschlagen", spiel_id)
+            self._status(spiel_id, "fehler", f"Runde 4: {type(ex).__name__}: {str(ex)[:200]}")
 
     async def _runde_4(self, spiel: dict) -> None:
         sid = spiel["id"]

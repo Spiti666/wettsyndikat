@@ -4,6 +4,7 @@ import json
 import socket
 import threading
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 import uvicorn
@@ -37,8 +38,8 @@ def bewertet_gruen(db, sid):
 
 @pytest.fixture
 def client(cfg, db):
-    cfg.speichern({"chrome.cdp_url": "http://127.0.0.1:9"})  # nie mit dem echten Chrome verbinden
     kern = App(cfg, db)
+    kern.chrome.verbinden = AsyncMock(return_value=False)
     with TestClient(erstelle_app(kern)) as c:
         c.kern = kern
         yield c
@@ -133,8 +134,8 @@ def freier_port() -> int:
 async def test_alle_bildschirme_ohne_javascript_fehler(cfg, tmp_path):
     from wettsyndikat.db import DB
     db = DB(tmp_path / "ui.sqlite")
-    cfg.speichern({"chrome.cdp_url": "http://127.0.0.1:9"})
     kern = App(cfg, db)
+    kern.chrome.verbinden = AsyncMock(return_value=False)
     spiel_anlegen(db, sid="1001")
     spiel_anlegen(db, sid="1002", heim="Hertha BSC", gast="Hannover 96")
     bewertet_gruen(db, "1001")
@@ -162,6 +163,11 @@ async def test_alle_bildschirme_ohne_javascript_fehler(cfg, tmp_path):
             await page.get_by_text("Zwei wichtige Hinweise").wait_for()
             await page.get_by_label("Ich habe beide Hinweise gelesen.").check()
             await page.get_by_role("button", name="Verstanden").click()
+            await page.locator("#modal").wait_for(state="hidden")
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.locator(".vorschau").wait_for()
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            await page.set_viewport_size({"width": 1366, "height": 820})
             for route, text in [("spieltag", "Bester Edge"), ("spiel/1001", "Regel-Check"), ("wettzettel", "Wettzettel"),
                                 ("ausfuehrung", "Ausführung"), ("logbuch", "Logbuch"), ("auswertung", "Durchschnittlicher CLV"),
                                 ("einstellungen", "Seiten-Diagnose")]:
@@ -176,6 +182,16 @@ async def test_alle_bildschirme_ohne_javascript_fehler(cfg, tmp_path):
             await page.get_by_label("Ich bestätige diese Wetten").check()
             assert await knopf.is_enabled()
             await page.get_by_role("button", name="Abbrechen").click()
+            # Serverausfall und Wiederkehr in einer geöffneten Seite ohne automatische Freigabe.
+            await page.route("**/api/status", lambda route: route.fulfill(json={}))
+            await page.evaluate("takt()")
+            await page.locator("#offline").wait_for(timeout=5000)
+            assert await page.locator("#inhalt").evaluate("el => el.inert")
+            await page.unroute("**/api/status")
+            await page.evaluate("takt()")
+            await page.locator("#offline").wait_for(state="hidden", timeout=5000)
+            assert not await page.locator("#inhalt").evaluate("el => el.inert")
+            assert len(db.wetten_mit_status("entwurf")) == 1
             # NOT-AUS ist auf jedem Bildschirm sichtbar und funktioniert
             await page.get_by_role("button", name="NOT-AUS").click()
             await page.get_by_text("NOT-AUS aktiv.").wait_for()

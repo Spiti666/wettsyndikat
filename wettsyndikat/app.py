@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import date
 
 import httpx
 
-from . import ampel, auswertung, zeit
+from . import ampel, auswertung, tipps, zeit
 from . import rechnung as R
 from .adapter import AdapterFehler, erzeuge_adapter
 from . import ki
@@ -19,12 +20,13 @@ from .config import DB_PFAD, MODELLE, Konfig
 from .daten.fotmob import UA, FotMob
 from .daten.oddsportal import Oddsportal
 from .db import DB, jetzt_utc
-from .notaus import NotAus
+from .notaus import NotAus, NotAusAktiv
 from .sperren import (SperreVerletzt, limit_status, pruefe_bestaetigung, pruefe_einsatz, pruefe_wette,
                       pruefe_wettfenster)
 from .teams import TeamZuordnung
 from .tipico.ausfuehrung import TipicoAusfuehrung
 from .autopilot import Autopilot
+from .vorbereitung import Vorbereitung
 from .zeitplan import Zeitplan
 
 log = logging.getLogger(__name__)
@@ -54,6 +56,7 @@ class App:
                                self.teams)
         self.zeitplan = Zeitplan(self)
         self.autopilot = Autopilot(self)
+        self.vorbereitung = Vorbereitung(self)
         self.bruecke = ki.bruecke(self.cfg)
         self.ki_status: dict = {"laeuft": False, "fehler": "noch nicht geprüft", "anbieter": {}}
         self._laufende_wetten: set[int] = set()
@@ -111,9 +114,11 @@ class App:
                 self.cfg.speichern({"probelauf": True})
             self.db.setze_zustand("probelauf_erststart_gesetzt", True)
         self.zeitplan.starten()
-        asyncio.create_task(self.chrome.verbinden())
-        if any(self.cfg.e(f"adapter.{m}") == "lokal" for m in MODELLE):
-            asyncio.create_task(self._bruecke_starten())
+        self.vorbereitung.starten()
+        if not self.vorbereitung.aktiv:
+            self.notaus.starte(self.chrome.verbinden(), name="chrome")
+            if any(self.cfg.e(f"adapter.{m}") == "lokal" for m in MODELLE):
+                self.notaus.starte(self._bruecke_starten(), name="ki")
         self.analyse.starte(fortsetzen)
 
     async def _bruecke_starten(self) -> None:
@@ -125,6 +130,7 @@ class App:
             self.db.protokoll("ki", f"KI-Brücke: {ex}", stufe="fehler")
 
     async def stopp(self) -> None:
+        await self.notaus.ausloesen("Server beendet")
         self.bruecke.stoppen()
         await self.chrome.trennen()
 
@@ -151,7 +157,13 @@ class App:
             "probelauf": bool(self.cfg.e("probelauf")),
             "notaus": {"aktiv": self.notaus.aktiv, "grund": self.notaus.grund},
             "aufgaben": self.notaus.laufende_aufgaben,
-            "zeitplan": {"aktiv": self.zeitplan.aktiv, "letzter_takt": self.zeitplan.letzter_takt},
+            "zeitplan": {"aktiv": self.zeitplan.aktiv, "letzter_takt": self.zeitplan.letzter_takt,
+                         "vorlauf": self.cfg.f("ablauf.aufstellung_pruefen_ab_min"),
+                         "intervall": self.cfg.f("ablauf.aufstellung_intervall_min"),
+                         "fenster_ende": self.cfg.f("wettfenster.ende_minuten_vor_anpfiff")},
+            "vorbereitung": {"aktiv": self.vorbereitung.aktiv, "meldung": self.vorbereitung.letzte_meldung},
+            "heute": zeit.heute_lokal().isoformat(),
+            "spieltage": self.db.alle("SELECT datum, COUNT(*) AS anzahl FROM spiele GROUP BY datum ORDER BY datum DESC LIMIT 14"),
             "erststart_hinweise": not bool(self.db.zustand("erststart_bestaetigt")),
             "unklare_wetten": len(unklar),
             "rueckfragen": len(self.db.wetten_mit_status("rueckfrage")),
@@ -204,6 +216,7 @@ class App:
                     if self.cfg.e(f"adapter.{m}") == "browser":
                         self.login_status[m] = {"ok": False, "grund": "Chrome nicht verbunden"}
                 self.login_status["Tipico"] = {"ok": False, "grund": "Chrome nicht verbunden"}
+                self.kontostand = None
             else:
                 async def modell(m: str):
                     if self.cfg.e(f"adapter.{m}") == "lokal":
@@ -242,14 +255,18 @@ class App:
 
                 await asyncio.gather(*(modell(m) for m in MODELLE))
                 try:
-                    t = await self.tipico.status()
+                    t = await self.tipico.status(anmelden=self.vorbereitung.anmeldung_erlaubt)
                     self.kontostand = t.get("kontostand")
                     self.login_status["Tipico"] = {"ok": bool(t.get("eingeloggt")),
-                                                   "grund": "eingeloggt" if t.get("eingeloggt") else (t.get("grund") or "Bitte bei tipico.de neu einloggen")}
+                                                   "grund": t.get("grund") or ("eingeloggt" if t.get("eingeloggt")
+                                                                               else "Bitte bei tipico.de neu einloggen")}
                     if t.get("eingeloggt"):
                         self.tipico.wartet_auf_nutzer = None
+                except NotAusAktiv:
+                    raise
                 except Exception as ex:  # noqa: BLE001
-                    self.login_status["Tipico"] = {"ok": False, "grund": f"{type(ex).__name__}: {str(ex)[:100]}"}
+                    self.kontostand = None
+                    self.login_status["Tipico"] = {"ok": False, "grund": f"Sitzung nicht prüfbar ({type(ex).__name__})"}
             try:
                 async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=15, follow_redirects=True) as c:
                     r = await c.get(self.cfg.sel("fotmob.basis_url"))
@@ -294,16 +311,34 @@ class App:
                 "minuten_bis_anpfiff": round(bis, 1),
                 "minuten_bis_fenster": round(bis - start_fenster, 1),
                 "laeuft": self.analyse.laeuft(s["id"]),
+                "letzte_pruefung": self.zeitplan.letzte_pruefung.get(s["id"]),
+                "tipico": d.get("tipico"),
+                "mindestquote": d.get("mindestquote"),
+                "entwurf": bool(self.db.wert("SELECT 1 FROM wetten WHERE spiel_id=? AND status='entwurf'", (s["id"],))),
                 "fortschritt": self._fortschritt(s["id"], bool(s["kaltstart"])),
                 "konsens": d.get("konsens"),
                 "bester_tipp": d.get("bester_tipp"),
                 "bester_edge": d.get("bester_edge"),
                 "empfehlung": d.get("empfehlung"),
+                "prognose": tipps.prognose(d),
                 "ampel": b["ampel"] if b else ("gelb" if s["analyse_status"] != "neu" else None),
                 "code": b["code"] if b else None,
                 "grund": b["grund"] if b else ("Analyse noch nicht gestartet" if s["analyse_status"] == "neu" else None),
             })
         return aus
+
+    def tipps(self, datum: str | None = None) -> dict:
+        """Prognose-Tipp für jedes analysierte Spiel und Kombi-Vorschläge (nur Anzeige, setzt nichts)."""
+        datum = datum or self.db.zustand("spieltag") or zeit.heute_lokal().isoformat()
+        spiele = self.spieltag(datum)
+        grenze = self.cfg.f("wettfenster.min_minuten_vor_anpfiff")
+        offen = [s for s in spiele if s["minuten_bis_anpfiff"] > grenze]
+        return {
+            "datum": datum,
+            "spiele": spiele,
+            "kombis": tipps.kombis(offen),
+            "standardeinsatz": self.cfg.f("grenzen.standardeinsatz"),
+        }
 
     def auswahl_setzen(self, spiel_id: str, ausgewaehlt: bool) -> None:
         self.db.setze_spiel(spiel_id, ausgewaehlt=1 if ausgewaehlt else 0)
@@ -325,10 +360,19 @@ class App:
         runden = self.db.runden_von(spiel_id)
         chats = {c["modell"]: c for c in self.db.alle("SELECT * FROM chats WHERE spiel_id=?", (spiel_id,))}
         pakete = self.db.alle("SELECT art, text, zeit FROM datenpakete WHERE spiel_id=? ORDER BY id", (spiel_id,))
+        roh = self.db.wert("SELECT json FROM datenpakete WHERE spiel_id=? ORDER BY id DESC LIMIT 1", (spiel_id,))
+        try:
+            elf = json.loads(roh or "{}").get("aufstellung")
+        except (ValueError, AttributeError):
+            elf = None
+        # Alte FotMob-Prognosen dürfen nicht als Kicker-Elf erscheinen.
+        if not isinstance(elf, dict) or (not elf.get("offiziell") and elf.get("quelle") != "kicker.de"):
+            elf = None
         quoten = self.db.alle("SELECT * FROM quoten WHERE spiel_id=? ORDER BY zeit DESC, id DESC LIMIT 40", (spiel_id,))
         wetten = self.db.alle("SELECT * FROM wetten WHERE spiel_id=? ORDER BY id DESC", (spiel_id,))
         prot = self.db.alle("SELECT * FROM protokoll WHERE spiel_id=? ORDER BY id DESC LIMIT 80", (spiel_id,))
         return {"spiel": {**s, "anpfiff_text": zeit.uhrzeit_text(s["anpfiff"])}, "bewertung": bew, "runden": runden,
+                "letzte_pruefung": self.zeitplan.letzte_pruefung.get(spiel_id), "aufstellung": elf,
                 "chats": chats, "pakete": pakete, "quoten": quoten, "wetten": wetten, "protokoll": prot,
                 "laeuft": self.analyse.laeuft(spiel_id), "fortschritt": self._fortschritt(spiel_id, bool(s["kaltstart"])),
                 "regel_texte": ampel.REGEL_TEXT}
@@ -366,6 +410,7 @@ class App:
             s = self.db.spiel(w["spiel_id"])
             b = self.db.letzte_bewertung(w["spiel_id"])
             eintraege.append({**w, "spiel": {**s, "anpfiff_text": zeit.uhrzeit_text(s["anpfiff"])},
+                              "vorbereitet": self.db.zustand(f"vorgelegt:{s['id']}") == w["id"],
                               "ampel": b["ampel"] if b else None, "grund": b["grund"] if b else None,
                               "mindestquoten": (b["daten"].get("mindestquoten") if b else None),
                               "tipico": (b["daten"].get("tipico") if b else None)})
@@ -376,19 +421,30 @@ class App:
                 "max_tageseinsatz": self.cfg.f("grenzen.max_tageseinsatz"),
                 "probelauf": bool(self.cfg.e("probelauf"))}
 
-    def wettzettel_hinzufuegen(self, spiel_id: str, tipp: str | None, uebersteuern: bool = False) -> dict:
+    def wettzettel_hinzufuegen(self, spiel_id: str, tipp: str | None, uebersteuern: bool = False,
+                               prognose: bool = False) -> dict:
         s = self.db.spiel(spiel_id)
         if s is None:
             raise AppFehler("Spiel nicht gefunden", 404)
         if self.db.eine("SELECT id FROM wetten WHERE spiel_id=? AND status='entwurf'", (spiel_id,)):
             raise AppFehler("Dieses Spiel liegt schon auf dem Wettzettel (höchstens eine Wette pro Spiel)")
         bew = ampel.bewerte(self.db, self.cfg, spiel_id) if s["analyse_status"] != "neu" else {"ampel": None}
-        if bew.get("ampel") != "gruen" and not uebersteuern:
+        pg = tipps.prognose(bew) if prognose else None
+        if prognose and not pg:
+            raise AppFehler("Für dieses Spiel liegt noch kein Prognose-Tipp vor")
+        if bew.get("ampel") != "gruen" and not uebersteuern and not pg:
             raise AppFehler("Gegen die Empfehlung: Die Ampel ist nicht grün. Wirklich auf den Wettzettel legen?", 409,
                             {"warnung": "gegen_empfehlung", "ampel": bew.get("ampel"), "grund": bew.get("grund")})
+        if pg:
+            tipp = tipp or pg["tipp"]
         tipp = tipp or bew.get("empfehlung") or bew.get("bester_tipp") or "1"
         mq_alle = bew.get("mindestquoten") or {}
         mq = mq_alle.get(tipp)
+        tq_alle = (bew.get("tipico") or {}).get("quoten") or {}
+        if pg and not (bew.get("ampel") == "gruen" and tipp == bew.get("empfehlung")) and tq_alle.get(tipp):
+            # Prognose-Tipp: Mindestquote knapp unter der aktuellen Tipico-Quote statt Value-Mindestquote
+            toleranz = self.cfg.f("autopilot.mindestquote_toleranz")
+            mq = max(1.01, R.runden(float(tq_alle[tipp]) * (1 - toleranz), 2))
         if mq is None:
             tq = (bew.get("tipico") or {}).get("quoten") or {}
             mq = tq.get(tipp, 1.01)
@@ -400,7 +456,7 @@ class App:
              "entwurf", 1, jetzt_utc()),
         )
         self.db.protokoll("wettzettel", f"Auf den Wettzettel: {s['heim']} – {s['auswaerts']}, Tipp {tipp}"
-                          + (" (gegen die Empfehlung)" if bew.get("ampel") != "gruen" else ""), spiel_id=spiel_id, wette_id=wid)
+                          + (" (Prognose-Tipp)" if pg else " (gegen die Empfehlung)" if bew.get("ampel") != "gruen" else ""), spiel_id=spiel_id, wette_id=wid)
         return self.db.wette(wid)
 
     def wettzettel_aendern(self, wette_id: int, felder: dict) -> dict:
@@ -436,6 +492,9 @@ class App:
                 raise AppFehler("Zeitpunkt: sofort oder fenster")
             neu["zeitpunkt"] = felder["zeitpunkt"]
         self.db.setze_wette(wette_id, **neu)
+        if neu and self.db.zustand(f"vorgelegt:{w['spiel_id']}") == wette_id:
+            # Manuell geänderte Entwürfe verbleiben bis zur Entscheidung im Wettzettel.
+            self.db.setze_zustand(f"vorgelegt:{w['spiel_id']}", "bearbeitet")
         return self.db.wette(wette_id)
 
     def wettzettel_entfernen(self, wette_id: int) -> None:
@@ -455,6 +514,11 @@ class App:
             w = self.db.wette(int(wid))
             if w is None or w["status"] != "entwurf":
                 raise AppFehler(f"Wette #{wid} ist nicht (mehr) auf dem Wettzettel")
+            if self.db.zustand(f"vorgelegt:{w['spiel_id']}") == w["id"]:
+                bew = ampel.bewerte(self.db, self.cfg, w["spiel_id"])
+                if (bew.get("empfehlung") != w["tipp"] or bew["ampel"] != "gruen"
+                        or bew.get("mindestquote") != w["mindestquote"]):
+                    raise AppFehler("Die Empfehlung hat sich geändert. Bitte den Entwurf erneut prüfen.", 409)
             auswahl.append(w)
         try:
             with self.db.transaktion():
@@ -599,6 +663,7 @@ class App:
     def freigeben(self) -> None:
         self.notaus.freigeben()
         self.zeitplan.starten()
+        self.vorbereitung.starten()
         self.db.protokoll("notaus", "NOT-AUS freigegeben – App arbeitet wieder")
 
     # -- Einstellungen -------------------------------------------------------------------------------

@@ -124,7 +124,12 @@ class FotMob:
         typ = str(lu.get("lineupType") or "")
         offiziell = {str(x).lower() for x in self._sel("offizielle_aufstellungstypen", ["standard"])}
         startelfen = [(lu.get(t) or {}).get("starters") or [] for t in ("homeTeam", "awayTeam")]
-        hat = all(len(elf) == 11 and all(p.get("name") for p in elf) for elf in startelfen)
+        def vollstaendig(elf):
+            namen = [str(p.get("name") or "").strip().casefold() for p in elf]
+            kennungen = [str(p.get("id") or name) for p, name in zip(elf, namen)]
+            return len(elf) == 11 and all(namen) and len(set(kennungen)) == 11
+
+        hat = all(vollstaendig(elf) for elf in startelfen)
         aus = {"vorhanden": hat, "typ": typ, "offiziell": hat and typ.lower() in offiziell, "quelle": lu.get("source")}
         for seite in ("homeTeam", "awayTeam"):
             t = lu.get(seite) or {}
