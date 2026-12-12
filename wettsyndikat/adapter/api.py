@@ -1,7 +1,7 @@
 """Anbindung über die offiziellen Schnittstellen (Abschnitt 4.4).
 
 Schlüssel werden NICHT von der App gespeichert, sondern aus Umgebungs-
-variablen gelesen: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY.
+variablen gelesen: ANTHROPIC_API_KEY, GEMINI_API_KEY.
 Der Gesprächsverlauf wird aus der Datenbank (bisherige Runden dieses Spiels)
 wieder aufgebaut, damit jedes Modell seinen eigenen Verlauf kennt.
 
@@ -20,7 +20,7 @@ from .base import AdapterFehler, Analyst
 
 log = logging.getLogger(__name__)
 
-SCHLUESSEL = {"Claude": "ANTHROPIC_API_KEY", "GPT": "OPENAI_API_KEY", "Gemini": "GEMINI_API_KEY"}
+SCHLUESSEL = {"Claude": "ANTHROPIC_API_KEY", "Gemini": "GEMINI_API_KEY"}
 
 
 class ApiAdapter(Analyst):
@@ -54,7 +54,7 @@ class ApiAdapter(Analyst):
         self.chat_url = chat_url or f"api://{self.modell}/{spiel_id}"
         self.modellname_ui = self.api_modell
 
-    async def senden(self, text: str, timeout_s: float) -> str:
+    async def senden(self, text: str, timeout_s: float, *, datenblock_erwartet: bool = True) -> str:
         self.notaus.pruefen()
         try:
             antwort = await asyncio.wait_for(self._anfrage(self._verlauf(), text), timeout=timeout_s)
@@ -90,10 +90,8 @@ class ClaudeApi(ApiAdapter):
                 model=self.api_modell,
                 max_tokens=64000,
                 thinking={"type": "adaptive"},
-                output_config={"effort": "high"},
+                output_config={"effort": self.cfg.e("ki.Claude.effort", "medium")},
                 messages=messages,
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
             )
             if tools:
                 kwargs["tools"] = tools
@@ -106,22 +104,6 @@ class ClaudeApi(ApiAdapter):
         if resp.stop_reason == "refusal":
             raise AdapterFehler("fehler", "Claude hat die Anfrage abgelehnt")
         return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
-
-
-class GptApi(ApiAdapter):
-    async def _anfrage(self, verlauf, text):
-        from openai import AsyncOpenAI
-
-        client = AsyncOpenAI()
-        eingabe: list = []
-        for p, a in verlauf:
-            eingabe += [{"role": "user", "content": p}, {"role": "assistant", "content": a}]
-        eingabe.append({"role": "user", "content": text})
-        kwargs = {"model": self.api_modell, "input": eingabe}
-        if self.websuche:
-            kwargs["tools"] = [{"type": "web_search"}]
-        resp = await client.responses.create(**kwargs)
-        return (resp.output_text or "").strip()
 
 
 class GeminiApi(ApiAdapter):
@@ -143,5 +125,5 @@ class GeminiApi(ApiAdapter):
 
 
 def api_adapter(modell: str, cfg: Konfig, db: DB, notaus: NotAus) -> ApiAdapter:
-    klasse = {"Claude": ClaudeApi, "GPT": GptApi, "Gemini": GeminiApi}[modell]
+    klasse = {"Claude": ClaudeApi, "Gemini": GeminiApi}[modell]
     return klasse(modell, cfg, db, notaus)

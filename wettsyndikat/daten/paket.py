@@ -1,9 +1,9 @@
 """Datenpaket schnüren (Abschnitt 2, Schritt 2).
 
-Pro Spiel: Tabelle, Form, xG und xGA, Heim- und Auswärtsbilanz, Verletzte und
-Gesperrte, voraussichtliche/offizielle Aufstellungen (FotMob), 1X2-Referenz-
-quote eines scharfen Anbieters (Oddsportal) und die Tipico-Quote. Jede Angabe
-bekommt Quelle und Uhrzeit. Alle drei Modelle erhalten dasselbe Paket.
+Pro Spiel: Tabelle, Form, xG und xGA, Heim- und Auswärtsbilanz, Ausfälle,
+Aufstellungen, direkte Duelle, Spielhinweise und Wetterprognose (FotMob),
+1X2-Referenzquote (Oddsportal) und Tipico-Quote. Jede Angabe bekommt Quelle
+und Uhrzeit. Beide Modelle erhalten dasselbe Paket.
 """
 from __future__ import annotations
 
@@ -46,6 +46,41 @@ def quoten_text(titel: str, q: dict | None) -> list[str]:
     anb = f"{q.get('anbieter')}, " if q.get("anbieter") else ""
     return [f"- {titel} ({anb}Quelle: {q.get('quelle', '?')}, Stand {_uhr(q.get('zeit'))}): "
             f"1 = {_q(v['1'])} | X = {_q(v['X'])} | 2 = {_q(v['2'])}"]
+
+
+def _fotmob_kontext(spielseite: dict, spiel: dict, teamnamen: dict[str, str]) -> dict[str, list[str]]:
+    content = spielseite.get("content") or {}
+    kontext: dict[str, list[str]] = {}
+    anpfiff = zeit.parse(spiel["anpfiff"])
+    duelle = []
+    for duel in (content.get("h2h") or {}).get("matches") or []:
+        status = duel.get("status") or {}
+        if not status.get("finished") or status.get("cancelled") or status.get("awarded"):
+            continue
+        try:
+            datum = zeit.parse((duel.get("time") or {}).get("utcTime") or status.get("utcTime"))
+        except ValueError:
+            continue
+        heim, gast = duel.get("home") or {}, duel.get("away") or {}
+        if datum and anpfiff and datum < anpfiff and status.get("scoreStr") and heim.get("name") and gast.get("name"):
+            text = f"{zeit.lokal(datum):%d.%m.%Y}: {heim['name']} {status['scoreStr']} {gast['name']}"
+            duelle.append((datum, text))
+    if duelle:
+        kontext["Direkte Duelle, letzte fünf beendete Begegnungen"] = [text for _, text in sorted(duelle, reverse=True)[:5]]
+
+    hinweise = []
+    for hinweis in (content.get("matchFacts") or {}).get("insights") or []:
+        team = teamnamen.get(str(hinweis.get("teamId")))
+        text = hinweis.get("text")
+        if isinstance(text, str) and text.strip():
+            hinweise.append((f"{team}: " if team else "") + " ".join(text.split())[:300])
+    if hinweise:
+        kontext["Spielbezogene Form- und Spielerhinweise"] = hinweise[:10]
+
+    wetter = content.get("weather") or {}
+    if isinstance(wetter.get("temperature"), (int, float)) and wetter.get("description"):
+        kontext["Wetterprognose am Spielort"] = [f"{wetter['temperature']:g} °C, {wetter['description']}"]
+    return kontext
 
 
 def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabelle: dict | None,
@@ -116,19 +151,29 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
     z.append("")
 
     sq = f"Quelle: fotmob.com, Stand {_uhr(spielseite_zeit)}"
+    kontext = _fotmob_kontext(spielseite or {}, spiel, {hid: heim, gid: gast} if hid and gid else {})
+    for titel, zeilen in kontext.items():
+        z.append(f"[{titel}] ({sq})")
+        z.extend(f"- {zeile}" for zeile in zeilen)
+        z.append("")
     if aufstellung:
         z.append(f"[Verletzte und Gesperrte] ({sq})")
         for key, name in (("heim", heim), ("auswaerts", gast)):
-            fehlend = (aufstellung.get(key) or {}).get("fehlend") or []
+            fehlend = (aufstellung.get(key) or {}).get("fehlend")
             if fehlend:
                 z.append(f"- {name}: " + "; ".join(
                     f"{x['name']} ({x['art']}{', Rückkehr: ' + x['rueckkehr'] if x.get('rueckkehr') else ''})" for x in fehlend))
-            else:
+            elif fehlend is not None:
                 z.append(f"- {name}: keine gemeldet")
+            else:
+                z.append(f"- {name}: {NF}")
         z.append("")
         art = "OFFIZIELL" if aufstellung.get("offiziell") else "voraussichtlich"
-        z.append(f"[Aufstellungen – {art}] ({sq})")
-        if aufstellung.get("vorhanden"):
+        quelle = "fotmob.com" if aufstellung.get("offiziell") else "kicker.de"
+        stand = _uhr(aufstellung.get("stand") or spielseite_zeit)
+        url = f", {aufstellung['url']}" if aufstellung.get("url") else ""
+        z.append(f"[Aufstellungen – {art}] (Quelle: {quelle}, Stand {stand}{url})")
+        if aufstellung.get("vorhanden") and (aufstellung.get("offiziell") or aufstellung.get("quelle") == "kicker.de"):
             for key, name in (("heim", heim), ("auswaerts", gast)):
                 t = aufstellung.get(key) or {}
                 elf = ", ".join(t.get("startelf") or []) or NF
@@ -141,6 +186,7 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
     daten: dict[str, Any] = {
         "referenz": referenz, "tipico": tipico, "fair": fair,
         "aufstellung": aufstellung, "tabelle_zeit": tabelle_zeit, "spielseite_zeit": spielseite_zeit,
+        "fotmob_kontext": kontext,
     }
     return "\n".join(z), daten
 
@@ -156,7 +202,9 @@ def update_text(*, spiel: dict, aufstellung: dict | None, referenz: dict | None,
     z += quoten_text("Tipico-Quote aktuell", tipico)
     if aufstellung and aufstellung.get("vorhanden"):
         art = "offiziell" if aufstellung.get("offiziell") else "voraussichtlich"
-        z.append(f"Aufstellungen ({art}, Quelle: fotmob.com):")
+        quelle = "kicker.de" if aufstellung.get("quelle") == "kicker.de" else "fotmob.com"
+        url = f", {aufstellung['url']}" if aufstellung.get("url") else ""
+        z.append(f"Aufstellungen ({art}, Quelle: {quelle}{url}):")
         for key, name in (("heim", spiel["heim"]), ("auswaerts", spiel["auswaerts"])):
             t = aufstellung.get(key) or {}
             z.append(f"- {name} ({t.get('formation') or '?'}): {', '.join(t.get('startelf') or []) or NF}")

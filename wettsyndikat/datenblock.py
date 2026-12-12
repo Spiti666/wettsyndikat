@@ -12,11 +12,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from .config import MODELLE
 from .rechnung import AUSGAENGE
 
 START = "DATENBLOCK START"
 ENDE = "DATENBLOCK ENDE"
-MODELL_NAMEN = ("Claude", "GPT", "Gemini")
+_START_MARKER = re.compile(re.escape(START), re.IGNORECASE | re.ASCII)
+_ENDE_MARKER = re.compile(re.escape(ENDE), re.IGNORECASE | re.ASCII)
 EINGEPREIST = ("ja", "teilweise", "nein", "unklar")
 SICHERHEIT = ("niedrig", "mittel", "hoch")
 TENDENZ = ("1", "X", "2", "keine")
@@ -61,14 +63,14 @@ def extrahiere(antwort: str) -> tuple[dict | None, str | None]:
     if not antwort:
         return None, "Antwort ist leer"
     txt = antwort.replace("\r\n", "\n")
-    oben = txt.upper()
-    s = oben.rfind(START)
-    if s < 0:
+    starts = list(_START_MARKER.finditer(txt))
+    if not starts:
         return None, "Zeile 'DATENBLOCK START' fehlt"
-    e = oben.find(ENDE, s + len(START))
-    if e < 0:
+    s = starts[-1].end()
+    ende = _ENDE_MARKER.search(txt, s)
+    if ende is None:
         return None, "Zeile 'DATENBLOCK ENDE' fehlt"
-    roh = txt[s + len(START):e]
+    roh = txt[s:ende.start()]
     # Codeblöcke ```json … ``` entfernen
     roh = re.sub(r"```[a-zA-Z]*", "", roh)
     a, b = roh.find("{"), roh.rfind("}")
@@ -110,9 +112,9 @@ def pruefe(
 
     # modell
     m = str(daten.get("modell", "")).strip()
-    passend = next((n for n in MODELL_NAMEN if n.lower() == m.lower()), None)
+    passend = next((n for n in MODELLE if n.lower() == m.lower()), None)
     if passend is None:
-        f.append(f"modell '{m}' ist nicht Claude, GPT oder Gemini")
+        f.append(f"modell '{m}' ist nicht einer der Analysten: {', '.join(MODELLE)}")
     elif passend != modell:
         f.append(f"modell '{m}' passt nicht zu {modell}")
     sauber["modell"] = modell

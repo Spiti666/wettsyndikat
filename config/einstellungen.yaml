@@ -31,13 +31,13 @@ regeln:
 wettfenster:
   start_minuten_vor_anpfiff: 60  # [WETTFENSTER] von 60 …
   ende_minuten_vor_anpfiff: 5    # … bis 5 Minuten vor Anpfiff
-  min_minuten_vor_anpfiff: 2.0   # Abschnitt 7.2: Anpfiff muss mehr als 5 Minuten entfernt sein
+  min_minuten_vor_anpfiff: 2.0   # Zeitgrenze für Analyse und Wettannahme
 
 ablauf:
   kaltstart_minuten: 90          # weniger als 90 Minuten bis Anpfiff = Kaltstart
-  aufstellung_pruefen_ab_min: 75 # ab 75 Minuten vor Anpfiff …
-  aufstellung_intervall_min: 3   # … alle 3 Minuten FotMob prüfen
-  max_parallele_spiele: 2        # höchstens zwei Spiele gleichzeitig (= sechs Tabs)
+  aufstellung_pruefen_ab_min: 45 # ab 45 Minuten vor Anpfiff …
+  aufstellung_intervall_min: 3   # … alle 3 Minuten offizielle Startelfen prüfen
+  max_parallele_spiele: 2        # bis zu vier parallele Modellaufträge
   runden_timeout_sek: 360        # 6 Minuten pro Runde und Modell
   antwort_stabil_sek: 10         # Antworttext 10 Sekunden unverändert = fertig
   login_warten_max_min: 15       # so lange wartet die App, bis der Nutzer sich neu einloggt
@@ -55,7 +55,7 @@ autopilot:
   aktiv: false                   # einschalten in der Oberfläche (Einstellungen → Autopilot)
   modus: alle                    # alle = auf jedes analysierte Spiel den besten Tipp | gruen = nur grüne Ampel
   einsatz: 1.00                  # Einsatz je automatischer Wette (höchstens grenzen.max_einsatz)
-  analyse_minuten_vor_anpfiff: 45  # dann sind die offiziellen Aufstellungen da (Kaltstart-Ablauf)
+  analyse_minuten_vor_anpfiff: 45  # Startzeitpunkt der Analyse im Autopilot
   mindestquote_toleranz: 0.02    # Mindestquote = Tipico-Quote nach der Analyse minus 2 %
 
 # NOT-AUS: stoppt sofort alles (Analysen, Wetten, Zeitpläne, App-Tabs). Zusätzlich:
@@ -71,20 +71,17 @@ wettsteuer: 0.0
 
 konsens:
   gewichte:                      # Gewichte der Modelle im Konsens (Summe 1)
-    Claude: 0.333333
-    GPT: 0.333333
-    Gemini: 0.333334
+    Claude: 0.5
+    Gemini: 0.5
   min_spiele_fuer_brier_gewichte: 50
   vorschlag_hoechstens_alle_tage: 30
 
 adapter:                         # pro Modell: lokal (Standard), browser oder api
   Claude: lokal
-  GPT: lokal
   Gemini: lokal
 
 # KI über die lokale Brücke (Ordner bridge, Node.js): nur die lokalen Account-Logins, kein API-Key.
 #   Claude  -> Claude Agent SDK mit dem Claude-Code-Login
-#   GPT     -> Codex (`codex exec`) mit dem ChatGPT-Login
 #   Gemini  -> Antigravity-CLI (`agy`) mit dem Google-Login
 # Reasoning-Stufe (effort): low | medium | high | xhigh | max
 ki:
@@ -92,19 +89,14 @@ ki:
   Claude:
     modell: claude-opus-5-5
     effort: medium
-    ersatzmodell: claude-sonnet-5-5   # letzter Versuch, wenn Claudes Sicherheitsfilter wiederholt stoppt
-  GPT:
-    modell: gpt-6.2-sol
-    effort: xhigh
   Gemini:
-    modell: gemini-4-neon             # die CLI hängt die Stufe an: gemini-4-neon-medium
+    modell: gemini-4-neon             # die Brücke sendet gemini-4-neon-high an die CLI
     effort: high
 
 api_modelle:                     # nur relevant, wenn ein Adapter auf „api" steht.
   # Schlüssel werden NICHT gespeichert, sondern aus Umgebungsvariablen gelesen:
-  # ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY (siehe Anleitung)
+  # ANTHROPIC_API_KEY, GEMINI_API_KEY (siehe Anleitung)
   Claude: claude-opus-5-5
-  GPT: gpt-5
   Gemini: gemini-2.5-pro
   websuche: true
 

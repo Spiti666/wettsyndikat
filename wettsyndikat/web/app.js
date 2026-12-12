@@ -1,7 +1,7 @@
 "use strict";
 /* Wettsyndikat – Oberfläche (sieben Bildschirme + Bestätigungsdialog). */
 
-const MODELLE = ["Claude", "GPT", "Gemini"];
+const MODELLE = ["Claude", "Gemini"];
 const AUSG = ["1", "X", "2"];
 const TIPP = { "1": "Heimsieg", "X": "Unentschieden", "2": "Auswärtssieg" };
 const STATUS_TEXT = {
@@ -194,7 +194,7 @@ async function renderStart() {
       ${s.chrome.verbunden ? "" : `
         <div class="warnbox"><strong>So verbinden Sie Chrome:</strong><ol class="klein">
           <li>Im App-Ordner doppelt auf <strong>chrome_starten.bat</strong> klicken. Es öffnet sich ein eigenes Chrome-Fenster.</li>
-          <li>Nur beim ersten Mal: Darin bei claude.ai, chatgpt.com, gemini.google.com und tipico.de selbst einloggen.</li>
+          <li>Bei Tipico selbst einloggen. Die Browser-Chats sind für den lokalen KI-Adapter optional.</li>
           <li>Das Fenster offen lassen und hier auf „Verbinden“ klicken.</li></ol>
           ${s.chrome.fehler ? `<div class="klein leise">Technische Meldung: ${esc(s.chrome.fehler)}</div>` : ""}</div>`}
       <button class="btn primaer" id="verbinden">${s.chrome.verbunden ? "Neu verbinden" : "Verbinden"}</button>
@@ -213,7 +213,7 @@ async function renderStart() {
         <td><span class="status-punkt ${k.ok === true ? "ok" : k.ok === false ? "nein" : ""}"></span><strong>${m}</strong></td>
         <td>${k.adapter === "lokal" ? `${esc(k.login)}<div class="leise">${esc(k.modell)} · ${esc(k.effort)}</div>` : `<span class="leise">Adapter: ${esc(k.adapter)}</span>`}</td>
         <td class="leise">${esc(k.detail || "")}</td></tr>`; }).join("")}</table>
-      <div class="klein leise abstand">Die Analysten laufen über die lokalen Account-Logins (Claude Code, ChatGPT über Codex, Gemini über die Antigravity-CLI) – ohne API-Key, ohne Browser, ohne Werkzeuge.</div>
+      <div class="klein leise abstand">Lokale Logins über Claude Code und Antigravity.</div>
     </div>
     <div class="karte">
       <h2>Tipico-Konto</h2>
@@ -273,7 +273,7 @@ async function renderStart() {
 function erststartDialog() {
   modal(`<h2>Zwei wichtige Hinweise vor dem Start</h2>
     <div class="warnbox"><strong>1. AGB prüfen.</strong> Viele Buchmacher verbieten automatisierte Software in ihren AGB.
-      Bitte prüfen Sie die AGB von Tipico und die Nutzungsbedingungen Ihrer KI-Abos (Claude, ChatGPT, Gemini), über deren
+      Bitte prüfen Sie die AGB von Tipico und die Nutzungsbedingungen Ihrer KI-Abos (Claude und Gemini), über deren
       lokale Logins die Analysten laufen.</div>
     <div class="warnbox"><strong>2. Nur Spielgeld einzahlen.</strong> Laden Sie nur so viel Guthaben auf das Tipico-Konto,
       wie das System verlieren darf, und setzen Sie in Tipico selbst ein niedriges Einzahlungslimit.</div>
@@ -367,7 +367,8 @@ async function renderSpiel(id, still) {
   const quotenZeile = (titel, q, info) => `<tr><td>${titel}</td>${AUSG.map((a) => `<td class="zahl mono">${q ? quote(q[a]) : "–"}</td>`).join("")}<td class="klein leise">${info}</td></tr>`;
   const fairZeile = B.fair ? `<tr><td>Faire Marktwahrscheinlichkeit</td>${AUSG.map((a) => `<td class="zahl mono">${pct(B.fair[a])}</td>`).join("")}<td class="klein leise">Marge ${pct(B.marge)} entfernt</td></tr>` : "";
   const p1 = B.modelle_r1 || {}, pl = B.modelle_letzte || {};
-  const zahlenZeilen = MODELLE.map((m) => `<tr><td>${m}${chats[m]?.modellname_ui ? ` <span class="klein leise">(${esc(chats[m].modellname_ui)})</span>` : ""}</td>
+  const ergebnisModelle = B.archiviert ? ["Claude", "GPT", "Gemini"] : MODELLE;
+  const zahlenZeilen = ergebnisModelle.map((m) => `<tr><td>${esc(m)}${chats[m]?.modellname_ui ? ` <span class="klein leise">(${esc(chats[m].modellname_ui)})</span>` : ""}</td>
       ${AUSG.map((a) => `<td class="zahl mono">${p1[m] ? pp(p1[m][a]) : "–"}</td>`).join("")}
       ${AUSG.map((a) => `<td class="zahl mono">${pl[m] ? pp(pl[m][a]) : "–"}</td>`).join("")}</tr>`).join("") +
     `<tr><td><strong>Konsens</strong></td>${AUSG.map((a) => `<td class="zahl mono"><strong>${B.konsens_r1 ? pct(B.konsens_r1[a]) : "–"}</strong></td>`).join("")}
@@ -376,7 +377,7 @@ async function renderSpiel(id, still) {
   const regeln = B.regeln && Object.keys(B.regeln).length ? regelCodes.map((c) => `<tr><td><strong>${c}</strong> <span class="klein leise">${esc(r.daten.regel_texte[c])}</span></td>
       ${AUSG.map((a) => { const x = B.regeln[a][c]; return `<td title="${esc(x.text)}"><span class="${x.ok ? "ok" : "nok"}">${x.ok ? "✓" : "✗"}</span> <span class="klein leise">${esc(x.text)}</span></td>`; }).join("")}</tr>`).join("")
     : `<tr><td colspan="4" class="leise">Regel-Check folgt, sobald Runde 3 und die Quoten vorliegen.</td></tr>`;
-  const argumente = MODELLE.map((m) => {
+  const argumente = ergebnisModelle.map((m) => {
     const a = (B.argumente || {})[m];
     if (!a) return `<div class="karte"><h2>${m}</h2><p class="leise">noch keine Zahlen</p></div>`;
     const anp = (a.anpassungen || []).map((x) => `<li><strong>${esc(x.ausgang)} ${x.prozentpunkte > 0 ? "+" : ""}${komma(x.prozentpunkte, 1)} Pp</strong> – ${esc(x.faktor)}
@@ -384,7 +385,7 @@ async function renderSpiel(id, still) {
     return `<div class="karte"><h2>${m} <span class="pille">Runde ${esc(a.runde)}</span> <span class="pille">Sicherheit ${esc(a.sicherheit)}</span> <span class="pille">Tendenz ${esc(a.tendenz)}</span></h2>
       <ul class="klein">${anp}</ul><div class="klein"><strong>Stärkstes Gegenargument:</strong> ${esc(a.gegenargument)}</div></div>`;
   }).join("");
-  const chatHtml = MODELLE.map((m) => {
+  const chatHtml = ergebnisModelle.map((m) => {
     const rs = runden.filter((x) => x.modell === m);
     const c = chats[m];
     return `<details data-k="chat-${m}" ${offeneDetails.has("chat-" + m) ? "open" : ""}><summary>${m} – ${rs.length} Runde(n)
@@ -407,6 +408,7 @@ async function renderSpiel(id, still) {
       <button class="btn primaer" id="zettel">Auf den Wettzettel</button></div></div>
     <div class="karte abstand"><div class="zeile zwischen"><div>${ampelHtml(B.ampel, B.code, B.grund)}</div>
       ${B.empfehlung ? `<div class="kennzahl klein">Empfehlung: ${esc(TIPP[B.empfehlung])} (${esc(B.empfehlung)}) · Mindestquote ${quote(B.mindestquote)}</div>` : ""}</div>
+      ${B.archiviert ? '<div class="klein leise">Historische Bewertung aus dem ursprünglichen Analyselauf.</div>' : ""}
       ${s.hinweis ? `<div class="klein leise">${esc(s.hinweis)}</div>` : ""}</div>
     ${Object.keys(dk).length ? `<div class="karte abstand"><h2>Live-Denken der Analysten</h2><div class="raster">${MODELLE.filter((m) => dk[m]).map((m) =>
       `<div><div class="zeile zwischen"><strong>${m}</strong><span class="klein ${dk[m].fertig ? "leise" : "ok"}">${dk[m].fertig ? "fertig · vor " + dauer(dk[m].alter_s / 60) : "denkt …"}</span></div>
@@ -763,11 +765,11 @@ async function renderEinstellungen() {
             <option value="api" ${W.adapter[m] === "api" ? "selected" : ""}>Offizielle API (Schlüssel)</option></select>
           <label class="klein">Modell (lokal)</label><input data-pfad="ki.${m}.modell" data-alt="${esc(W.ki[m].modell)}" value="${esc(W.ki[m].modell)}">
           <label class="klein">Reasoning-Stufe (lokal)</label><select data-pfad="ki.${m}.effort" data-alt="${esc(W.ki[m].effort)}">${["low", "medium", "high", "xhigh", "max"].map((e) => `<option ${W.ki[m].effort === e ? "selected" : ""}>${e}</option>`).join("")}</select>`).join("")}</div>
-        <p class="klein leise">„Lokaler Login“: Claude über das Claude Agent SDK (Claude-Code-Login), ChatGPT über Codex (ChatGPT-Login), Gemini über die Antigravity-CLI (Google-Login). Kein API-Schlüssel, keine Werkzeuge, keine Websuche – reine Analysten mit schema-geprüfter JSON-Antwort. Gemini hängt die Stufe an die Modell-ID an (z. B. gemini-4-neon-medium).</p>
+        <p class="klein leise">Die lokale Brücke verwendet Claude Code und Antigravity. Bei Gemini bildet die Brücke Modell und Stufe zu einer CLI-ID wie <code>gemini-4-neon-high</code>.</p>
         <details><summary class="klein">Optionen für Browser/API</summary><div class="einst-gruppe abstand">
         ${MODELLE.map((m) => `<label class="klein leise">API-Modell ${m}</label><input data-pfad="api_modelle.${m}" data-alt="${esc(W.api_modelle[m])}" value="${esc(W.api_modelle[m])}">`).join("")}
         <label class="klein">Websuche bei API</label><input type="checkbox" data-pfad="api_modelle.websuche" data-alt="${W.api_modelle.websuche}" ${W.api_modelle.websuche ? "checked" : ""}></div>
-        <p class="klein leise">API-Schlüssel speichert die App nicht (Umgebungsvariablen ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY).</p></details></div>
+        <p class="klein leise">Der API-Adapter liest den Schlüssel aus <code>ANTHROPIC_API_KEY</code> oder <code>GEMINI_API_KEY</code>.</p></details></div>
       <div class="karte"><h2>Chrome</h2><div class="einst-gruppe"><label>Remote-Debugging-Adresse</label><input data-pfad="chrome.cdp_url" data-alt="${esc(W.chrome.cdp_url)}" value="${esc(W.chrome.cdp_url)}"></div></div>
     </div>
     <div class="zeile abstand"><button class="btn primaer" id="speichern">Einstellungen speichern</button></div>

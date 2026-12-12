@@ -122,10 +122,10 @@ class FotMob:
     def aufstellung(self, pp: dict) -> dict:
         lu = ((pp.get("content") or {}).get("lineup")) or {}
         typ = str(lu.get("lineupType") or "")
-        vorl = [str(x).lower() for x in self._sel("vorlaeufige_aufstellungstypen", ["predicted"])]
-        # vollständig: beide Teams mit mindestens 11 Startspielern
-        hat = all(len(((lu.get(t) or {}).get("starters")) or []) >= 11 for t in ("homeTeam", "awayTeam"))
-        aus = {"vorhanden": hat, "typ": typ, "offiziell": hat and typ.lower() not in vorl, "quelle": lu.get("source")}
+        offiziell = {str(x).lower() for x in self._sel("offizielle_aufstellungstypen", ["standard"])}
+        startelfen = [(lu.get(t) or {}).get("starters") or [] for t in ("homeTeam", "awayTeam")]
+        hat = all(len(elf) == 11 and all(p.get("name") for p in elf) for elf in startelfen)
+        aus = {"vorhanden": hat, "typ": typ, "offiziell": hat and typ.lower() in offiziell, "quelle": lu.get("source")}
         for seite in ("homeTeam", "awayTeam"):
             t = lu.get(seite) or {}
             fehlend = []

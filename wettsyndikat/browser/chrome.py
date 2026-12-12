@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 ANLEITUNG = (
     "Chrome ist nicht mit der App verbunden. So geht's: 1. Doppelklick auf "
     "„chrome_starten.bat“ im App-Ordner. 2. Im neuen Chrome-Fenster bei claude.ai, "
-    "chatgpt.com, gemini.google.com und tipico.de einloggen (nur beim ersten Mal). "
+    "gemini.google.com und tipico.de einloggen (nur beim ersten Mal). "
     "3. Fenster offen lassen und hier auf „Verbinden“ klicken."
 )
 

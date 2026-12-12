@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from playwright.async_api import async_playwright
 
 from wettsyndikat.app import App
+from wettsyndikat.config import MODELLE
 from wettsyndikat.db import jetzt_utc
 from wettsyndikat.server import erstelle_app
 
@@ -23,7 +24,7 @@ def bewertet_gruen(db, sid):
     from wettsyndikat import datenblock
     db.speichere_quoten(sid, "referenz", REF, anbieter="Pinnacle", quelle="oddsportal.com", anlass="analyse")
     db.speichere_quoten(sid, "tipico", TIPICO, anbieter="Tipico", quelle="tipico.de", anlass="analyse")
-    for m in ("Claude", "GPT", "Gemini"):
+    for m in MODELLE:
         for r in ("1", "2", "3", "4"):
             daten = None
             if r != "2":
@@ -46,6 +47,7 @@ def client(cfg, db):
 def test_status_und_erststart(client):
     s = client.get("/api/status").json()
     assert s["probelauf"] is True and s["erststart_hinweise"] is True
+    assert set(s["ki"]["modelle"]) == set(MODELLE)
     assert s["notaus"]["aktiv"] is False
     assert client.post("/api/erststart").json() == {"ok": True}
     assert client.get("/api/status").json()["erststart_hinweise"] is False
@@ -64,6 +66,16 @@ def test_einstellungen_lockern_braucht_zusatzbestaetigung(client):
     assert r.status_code == 400  # Standardeinsatz über Maximaleinsatz
     r = client.post("/api/einstellungen", json={"aenderungen": {"grenzen.passwort": "x"}})
     assert r.status_code == 400
+    r = client.post("/api/einstellungen", json={"aenderungen": {"adapter.GPT": "lokal"}})
+    assert r.status_code == 400
+
+
+def test_gewichte_vor_dem_modellwechsel_sind_nicht_uebernehmbar(client):
+    client.kern.db.setze_zustand("gewichte_vorschlag", {
+        "gewichte": {"Claude": 0.3, "Gemini": 0.4, "GPT": 0.3}, "status": "offen",
+    })
+    assert client.get("/api/einstellungen").json()["gewichte_vorschlag"] is None
+    assert client.post("/api/gewichte/uebernehmen").status_code == 400
 
 
 def test_wettzettel_gegen_empfehlung_und_sperren(client):

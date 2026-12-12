@@ -33,7 +33,7 @@ class Analyst(ABC):
         Spiels wieder aufnehmen. Arbeitet nie in fremden alten Chats."""
 
     @abstractmethod
-    async def senden(self, text: str, timeout_s: float) -> str:
+    async def senden(self, text: str, timeout_s: float, *, datenblock_erwartet: bool = True) -> str:
         """Prompt senden und die vollständige Antwort zurückgeben."""
 
     async def schliessen(self) -> None:

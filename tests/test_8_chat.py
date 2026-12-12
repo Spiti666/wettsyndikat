@@ -79,7 +79,7 @@ async def test_bestehenden_chat_wieder_aufnehmen(cfg, db):
 
 
 async def test_anonym_mit_anmelden_knopf_gilt_als_nicht_eingeloggt(cfg, db):
-    """ChatGPT und Gemini erlauben anonymes Chatten – trotzdem muss die App
+    """Einige Seiten erlauben anonymes Chatten – trotzdem muss die App
     „Bitte neu einloggen“ melden, statt mit einem anonymen Modell zu arbeiten."""
     sz = ChatSzenario(antwort="x", anonym=True)
 

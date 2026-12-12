@@ -29,8 +29,7 @@ from .zeitplan import Zeitplan
 
 log = logging.getLogger(__name__)
 
-SEITEN = ("Claude", "ChatGPT", "Gemini", "Tipico", "FotMob")
-MODELL_SEITE = {"Claude": "Claude", "GPT": "ChatGPT", "Gemini": "Gemini"}
+SEITEN = (*MODELLE, "Tipico", "FotMob")
 
 
 class AppFehler(Exception):
@@ -103,6 +102,7 @@ class App:
         self.nachberechnen()
         for w in self.db.wetten_mit_status("bestaetigt"):
             self.db.setze_wette(w["id"], status="rueckfrage", grund="App wurde neu gestartet – bitte erneut bestätigen")
+        fortsetzen = self.analyse.vorbereiten_modellwechsel()
         for s in self.db.alle(f"SELECT id FROM spiele WHERE analyse_status IN ({','.join('?' * len(LAUFEND))})", LAUFEND):
             self.db.setze_spiel(s["id"], analyse_status="abgebrochen", hinweis="App wurde neu gestartet – Analyse fortsetzen")
         if self.db.zustand("probelauf_erststart_gesetzt") is None:
@@ -114,6 +114,7 @@ class App:
         asyncio.create_task(self.chrome.verbinden())
         if any(self.cfg.e(f"adapter.{m}") == "lokal" for m in MODELLE):
             asyncio.create_task(self._bruecke_starten())
+        self.analyse.starte(fortsetzen)
 
     async def _bruecke_starten(self) -> None:
         try:
@@ -136,7 +137,7 @@ class App:
             "chrome": {"verbunden": self.chrome.verbunden, "fehler": self.chrome.letzter_fehler,
                        "anleitung": None if self.chrome.verbunden else ANLEITUNG, "tabs": self.chrome.offene_tabs},
             "login": self.login_status,
-            "login_hinweise": {**{MODELL_SEITE[m]: g for m, g in self.analyse.login_probleme.items()},
+            "login_hinweise": {**self.analyse.login_probleme,
                                **({"Tipico": self.tipico.wartet_auf_nutzer} if self.tipico.wartet_auf_nutzer else {})},
             "modell_limits": self.analyse.limit_modelle,
             "kontostand": self.kontostand,
@@ -171,7 +172,7 @@ class App:
         for m in MODELLE:
             p = ki.ANBIETER[m]
             st = (self.ki_status.get("anbieter") or {}).get(p) or {}
-            mdl, eff, _ = self.bruecke.modell(m)
+            mdl, eff = self.bruecke.modell(m)
             aus["modelle"][m] = {"adapter": self.cfg.e(f"adapter.{m}"), "anbieter": p, "login": ki.LOGIN_NAME[p],
                                  "modell": mdl, "effort": eff, "ok": st.get("ok"), "detail": st.get("detail")}
         return aus
@@ -194,14 +195,14 @@ class App:
                 for m in lokal:
                     st = (self.ki_status.get("anbieter") or {}).get(ki.ANBIETER[m]) or {}
                     if not self.ki_status.get("laeuft"):
-                        self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": self.ki_status.get("fehler") or "KI-Brücke läuft nicht"}
+                        self.login_status[m] = {"ok": False, "grund": self.ki_status.get("fehler") or "KI-Brücke läuft nicht"}
                     else:
-                        self.login_status[MODELL_SEITE[m]] = {"ok": bool(st.get("ok")),
-                                                              "grund": f"{ki.LOGIN_NAME[ki.ANBIETER[m]]}: {st.get('detail') or ''}".strip(": ")}
+                        self.login_status[m] = {"ok": bool(st.get("ok")),
+                                                "grund": f"{ki.LOGIN_NAME[ki.ANBIETER[m]]}: {st.get('detail') or ''}".strip(": ")}
             if not await self.chrome.verbinden():
                 for m in MODELLE:
                     if self.cfg.e(f"adapter.{m}") == "browser":
-                        self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": "Chrome nicht verbunden"}
+                        self.login_status[m] = {"ok": False, "grund": "Chrome nicht verbunden"}
                 self.login_status["Tipico"] = {"ok": False, "grund": "Chrome nicht verbunden"}
             else:
                 async def modell(m: str):
@@ -211,9 +212,9 @@ class App:
                         ad = erzeuge_adapter(m, self.cfg, self.chrome, self.db, self.notaus)
                         try:
                             await ad.oeffnen("status")
-                            self.login_status[MODELL_SEITE[m]] = {"ok": True, "grund": f"API ({ad.modellname_ui})"}
+                            self.login_status[m] = {"ok": True, "grund": f"API ({ad.modellname_ui})"}
                         except AdapterFehler as af:
-                            self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": af.grund}
+                            self.login_status[m] = {"ok": False, "grund": af.grund}
                         return
                     ad = erzeuge_adapter(m, self.cfg, self.chrome, self.db, self.notaus)
                     tab = self.chrome.vorhandener_tab(self.cfg.sel(f"chat.{m}.seite", ""))
@@ -221,21 +222,21 @@ class App:
                         # vorhandenen Tab nur ansehen – kein neuer Tab, kein Fokuswechsel
                         try:
                             name = await ad.status_im_tab(tab)
-                            self.login_status[MODELL_SEITE[m]] = {"ok": True, "grund": name or "eingeloggt"}
+                            self.login_status[m] = {"ok": True, "grund": name or "eingeloggt"}
                             self.analyse.login_probleme.pop(m, None)
                         except AdapterFehler as af:
-                            self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": af.grund}
+                            self.login_status[m] = {"ok": False, "grund": af.grund}
                         except Exception as ex:  # noqa: BLE001
-                            self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": f"{type(ex).__name__}"}
+                            self.login_status[m] = {"ok": False, "grund": f"{type(ex).__name__}"}
                         return
                     try:
                         await ad.oeffnen("status")
-                        self.login_status[MODELL_SEITE[m]] = {"ok": True, "grund": ad.modellname_ui or "eingeloggt"}
+                        self.login_status[m] = {"ok": True, "grund": ad.modellname_ui or "eingeloggt"}
                         self.analyse.login_probleme.pop(m, None)
                     except AdapterFehler as af:
-                        self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": af.grund}
+                        self.login_status[m] = {"ok": False, "grund": af.grund}
                     except Exception as ex:  # noqa: BLE001
-                        self.login_status[MODELL_SEITE[m]] = {"ok": False, "grund": f"{type(ex).__name__}"}
+                        self.login_status[m] = {"ok": False, "grund": f"{type(ex).__name__}"}
                     finally:
                         await ad.schliessen()
 
@@ -602,7 +603,7 @@ class App:
 
     # -- Einstellungen -------------------------------------------------------------------------------
     def einstellungen(self) -> dict:
-        return {"werte": self.cfg.alle_einstellungen(), "gewichte_vorschlag": self.db.zustand("gewichte_vorschlag"),
+        return {"werte": self.cfg.alle_einstellungen(), "gewichte_vorschlag": auswertung.aktueller_gewichte_vorschlag(self.db),
                 "modell_limits": self.analyse.limit_modelle, "config_ordner": str(self.cfg.verzeichnis)}
 
     def einstellungen_speichern(self, aenderungen: dict, bestaetigt: bool) -> dict:
@@ -620,7 +621,7 @@ class App:
         return self.einstellungen()
 
     def gewichte_uebernehmen(self) -> dict:
-        v = self.db.zustand("gewichte_vorschlag")
+        v = auswertung.aktueller_gewichte_vorschlag(self.db)
         if not v or v.get("status") != "offen":
             raise AppFehler("Kein offener Gewichte-Vorschlag")
         g = v["gewichte"]
@@ -634,6 +635,8 @@ class App:
         return self.einstellungen()
 
     def modell_limit_zuruecksetzen(self, modell: str) -> None:
+        if modell not in MODELLE:
+            raise AppFehler(f"Unbekannter Analyst: {modell}")
         self.analyse.limit_modelle.pop(modell, None)
         self.db.setze_zustand("limit_modelle", self.analyse.limit_modelle)
 
@@ -683,11 +686,11 @@ class App:
                     el = await finder.finde(page, sel.get(teil), timeout=4 if teil == "eingabe" else 1)
                     info = (await finder.text_von(el))[:60] if el is not None else "nicht sichtbar"
                     erwartet_sichtbar = teil in ("eingabe", "modellname")
-                    bericht.append({"seite": MODELL_SEITE[m], "test": teil, "ok": (el is not None) if erwartet_sichtbar else None,
+                    bericht.append({"seite": m, "test": teil, "ok": (el is not None) if erwartet_sichtbar else None,
                                     "info": info if el is not None else ("nicht sichtbar (normal, solange keine Antwort läuft)"
                                                                          if not erwartet_sichtbar else "NICHT GEFUNDEN")})
             except Exception as ex:  # noqa: BLE001
-                bericht.append({"seite": MODELL_SEITE[m], "test": "laden", "ok": False, "info": str(ex)[:150]})
+                bericht.append({"seite": m, "test": "laden", "ok": False, "info": str(ex)[:150]})
             finally:
                 await self.chrome.schliessen(page)
         try:

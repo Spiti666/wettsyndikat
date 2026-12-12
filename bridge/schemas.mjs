@@ -1,5 +1,5 @@
 // Antwort-Schemata je Aufgabe (Zod v4). Beim Start in JSON Schema Draft-7 umgewandelt, nach jedem Lauf hart geprüft.
-// Regel für ChatGPT/Codex: keine .optional()-Felder – alle Properties stehen in required; Leerwerte statt „fehlt“.
+// Alle Felder sind Pflichtfelder. Für fehlende Werte ist je nach Feld ein Leerwert vorgesehen.
 // Die fachliche Prüfung (Summe 100, max. 4 Pp je Grund, max. 8 Pp vom fairen Markt) macht danach Python.
 import { z } from "zod";
 
@@ -15,7 +15,7 @@ const anpassung = z.object({
 });
 
 const datenblock = z.object({
-  modell: z.enum(["Claude", "GPT", "Gemini"]),
+  modell: z.enum(["Claude", "Gemini"]),
   runde: z.number().int().min(1).max(4),
   spiel: z.string().describe("Heim – Auswärts"),
   p_heim: z.number().min(0).max(100),

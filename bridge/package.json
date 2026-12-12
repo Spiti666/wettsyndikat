@@ -2,14 +2,13 @@
   "name": "wettsyndikat-bridge",
   "version": "1.0.0",
   "private": true,
-  "description": "Node-Brücke zwischen Wettsyndikat (Python) und den KI-Analysten: Claude Agent SDK, ChatGPT über Codex, Gemini über die Antigravity-CLI – nur lokale Logins, kein API-Key",
+  "description": "Node-Brücke für Claude (Claude Agent SDK) und Gemini (Antigravity-CLI) über lokale Logins",
   "type": "module",
   "scripts": {
     "start": "node server.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.310",
-    "@openai/codex": "0.170.0",
     "ws": "^8.22.0",
     "zod": "^4.6.7"
   }

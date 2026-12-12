@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS runden (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     spiel_id TEXT NOT NULL,
     modell TEXT NOT NULL,
-    runde TEXT NOT NULL,          -- 1 | 2 | 3 | 4 | 1+4 | 2+3
+    runde TEXT NOT NULL,          -- 1 | 2 | 3 | 4 | 1+4 | 2+3 | archiv:<id>:<runde>
     prompt TEXT,
     antwort TEXT,
     datenblock TEXT,
@@ -271,7 +271,7 @@ class DB:
         return self.eine("SELECT * FROM runden WHERE spiel_id=? AND modell=? AND runde=?", (spiel_id, modell, runde))
 
     def runden_von(self, spiel_id: str) -> list[dict]:
-        return self.alle("SELECT * FROM runden WHERE spiel_id=? ORDER BY id", (spiel_id,))
+        return self.alle("SELECT * FROM runden WHERE spiel_id=? AND runde NOT LIKE 'archiv:%' ORDER BY id", (spiel_id,))
 
     def schreibe_runde(self, spiel_id: str, modell: str, runde: str, **felder: Any) -> None:
         vorhanden = self.runde(spiel_id, modell, runde)

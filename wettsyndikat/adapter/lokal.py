@@ -1,4 +1,4 @@
-"""Analysten über die lokale KI-Brücke (Taktwerk-Muster): Claude, ChatGPT und Gemini über ihre lokalen
+"""Analysten über die lokale KI-Brücke (Taktwerk-Muster): Claude und Gemini über ihre lokalen
 Account-Logins – kein Browser, kein API-Key, keine Werkzeuge.
 
 Jeder Aufruf ist sitzungslos (ephemeral). Damit das Modell trotzdem „im selben Chat“ arbeitet (Abschnitt 4.1),
@@ -37,7 +37,7 @@ class LokalAdapter(Analyst):
     async def oeffnen(self, spiel_id: str, chat_url: str | None = None) -> None:
         self.notaus.pruefen()
         self.spiel_id = spiel_id
-        mdl, effort, _ = self.bruecke.modell(self.modell)
+        mdl, effort = self.bruecke.modell(self.modell)
         self.chat_url = chat_url or f"lokal://{self.modell}/{spiel_id}"
         self.modellname_ui = f"{mdl} · {effort}"
 
@@ -59,10 +59,9 @@ class LokalAdapter(Analyst):
     def _denken(self, text: str) -> None:
         DENKEN[(self.spiel_id, self.modell)] = {"text": text[-6000:], "zeit": time.time(), "fertig": False}
 
-    async def senden(self, text: str, timeout_s: float) -> str:
+    async def senden(self, text: str, timeout_s: float, *, datenblock_erwartet: bool = True) -> str:
         self.notaus.pruefen()
-        ist_nachfrage = text.strip() == self.cfg.prompt("datenblock_nachfrage").strip()
-        task = "analyse" if ("DATENBLOCK START" in text or ist_nachfrage) else "kritik"
+        task = "analyse" if datenblock_erwartet else "kritik"
         prompt = self._verlauf() + text + (f"\n\n{FORMAT_HINWEIS}" if task == "analyse" else "")
         system = self.cfg.prompt("system").strip()
         DENKEN[(self.spiel_id, self.modell)] = {"text": "", "zeit": time.time(), "fertig": False}

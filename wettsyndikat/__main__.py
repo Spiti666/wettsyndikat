@@ -50,8 +50,21 @@ def main() -> None:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
 
     server = uvicorn.Server(uvicorn.Config(api, host=host, port=port, log_level="warning"))
-    # serve() direkt aufrufen, damit unsere Ereignisschleife (Proactor) genutzt wird
-    asyncio.run(server.serve())
+    wachhalten = None
+    if sys.platform == "win32":
+        import ctypes
+
+        wachhalten = ctypes.windll.kernel32.SetThreadExecutionState
+        if wachhalten(ctypes.c_uint(0x80000001)):  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+            logging.info("Windows-Standby durch Inaktivität während des App-Betriebs ausgesetzt")
+        else:
+            logging.warning("Windows-Standby konnte für die App nicht ausgesetzt werden")
+    try:
+        # serve() direkt aufrufen, damit unsere Ereignisschleife (Proactor) genutzt wird
+        asyncio.run(server.serve())
+    finally:
+        if wachhalten is not None:
+            wachhalten(ctypes.c_uint(0x80000000))  # ES_CONTINUOUS
 
 
 if __name__ == "__main__":

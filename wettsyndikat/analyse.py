@@ -5,8 +5,7 @@ Normal:   Runde 1 (Analyse) -> Runde 2 (Kritik) -> Runde 3 (Revision)
 Kaltstart (< 90 Min. bis Anpfiff): Runde 1+4 zusammen, Runde 2+3 zusammen,
           Mindest-Edge 6 %. Reicht die Zeit nicht: Rot „Analyse unvollständig".
 
-Jede Runde läuft für die drei Modelle parallel in eigenen Tabs. Höchstens
-``max_parallele_spiele`` Spiele gleichzeitig, also höchstens sechs Tabs.
+Beide Modelle arbeiten pro Runde parallel. ``max_parallele_spiele`` begrenzt die gleichzeitig verarbeiteten Spiele.
 """
 from __future__ import annotations
 
@@ -21,6 +20,7 @@ from .browser.chrome import Chrome, ChromeNichtVerbunden
 from .browser.sicherheit import aktionsaufforderungen
 from .config import MODELLE, Konfig
 from .daten.fotmob import FotMob
+from .daten.kicker import Kicker
 from .daten.oddsportal import Oddsportal
 from .daten.paket import baue_paket, update_text
 from .db import DB, jetzt_utc
@@ -41,12 +41,14 @@ class Analyse:
         self.chrome = chrome
         self.notaus = notaus
         self.fotmob = fotmob
+        self.kicker = Kicker(cfg, chrome, teams)
         self.oddsportal = oddsportal
         self.tipico = tipico
         self.teams = teams
         self.sem = asyncio.Semaphore(int(cfg.e("ablauf.max_parallele_spiele", 2)))
         self.aufgaben: dict[str, asyncio.Task] = {}
-        self.limit_modelle: dict[str, str] = db.zustand("limit_modelle", {}) or {}
+        limits = db.zustand("limit_modelle", {}) or {}
+        self.limit_modelle: dict[str, str] = {m: limits[m] for m in MODELLE if m in limits}
         self.login_probleme: dict[str, str] = {}
 
     # -- Hilfen ------------------------------------------------------------------
@@ -78,7 +80,7 @@ class Analyse:
                     "INSERT INTO spiele(id, datum, liga, heim, auswaerts, anpfiff, fotmob_url, reihenfolge, advocatus, erstellt)"
                     " VALUES(?,?,?,?,?,?,?,?,?,?)",
                     (s["id"], datum.isoformat(), s["liga"], s["heim"], s["auswaerts"], s["anpfiff"], s["url"], i,
-                     MODELLE[i % 3], jetzt),
+                     MODELLE[i % len(MODELLE)], jetzt),
                 )
             else:
                 # Anstoßzeit kann sich verschieben – Daten aktualisieren
@@ -138,6 +140,26 @@ class Analyse:
             self._log(spiel["id"], f"FotMob-Spielseite nicht erreichbar: {ex}", "warnung")
             return None, None, stand
 
+    async def _kicker_aufstellung(self, spiel: dict, pp: dict | None, *, offiziell: bool = False) -> dict | None:
+        allgemein = (pp or {}).get("general") or {}
+        spieltag = allgemein.get("matchRound") or allgemein.get("leagueRoundName")
+        try:
+            return await self.kicker.aufstellung(spiel, spieltag, offiziell=offiziell)
+        except (NotAusAktiv, asyncio.CancelledError):
+            raise
+        except Exception as ex:  # noqa: BLE001
+            self._log(spiel["id"], f"Kicker-Aufstellung nicht erreichbar: {ex}", "warnung")
+            return None
+
+    async def offizielle_aufstellung_lesen(self, spiel: dict) -> tuple[dict | None, str]:
+        pp, fotmob, stand = await self.aufstellung_lesen(spiel)
+        if fotmob and fotmob.get("offiziell"):
+            return fotmob, stand
+        kicker = await self._kicker_aufstellung(spiel, pp, offiziell=True)
+        if kicker and kicker.get("offiziell"):
+            return kicker, kicker["stand"]
+        return None, stand
+
     async def datenpaket(self, spiel: dict) -> tuple[str, dict]:
         tabelle, tab_zeit = None, None
         try:
@@ -150,6 +172,12 @@ class Analyse:
         pp, auf, sp_zeit = await self.aufstellung_lesen(spiel)
         if auf and auf.get("offiziell"):
             self.db.setze_spiel(spiel["id"], aufstellungen_offiziell=1, aufstellungen_zeit=sp_zeit)
+        else:
+            fotmob = auf or {}
+            auf = await self._kicker_aufstellung(spiel, pp)
+            auf = auf or {"offiziell": False, "vorhanden": False, "quelle": "kicker.de", "stand": jetzt_utc()}
+            for seite in ("heim", "auswaerts"):
+                auf.setdefault(seite, {})["fehlend"] = (fotmob.get(seite) or {}).get("fehlend")
         ref, tip = await self.quoten_lesen(spiel, "analyse")
         heim_id = auswaerts_id = None
         if pp:
@@ -180,19 +208,15 @@ class Analyse:
     def _spiel_text(spiel: dict) -> str:
         return f"{spiel['heim']} – {spiel['auswaerts']}"
 
-    def _antworten_der_anderen(self, spiel_id: str, modell: str, runde: str, titel: str) -> str:
-        teile = []
-        for m in MODELLE:
-            if m == modell:
-                continue
-            r = self.db.runde(spiel_id, m, runde)
-            if not r or not r["antwort"]:
-                continue
-            text = r["antwort"]
-            if r["nachgefragt"] and r["nachfrage_antwort"]:
-                text += "\n\n(Korrigierter Datenblock)\n" + r["nachfrage_antwort"]
-            teile.append(f"\n\n=== {titel} von {m} ===\n{text}\n=== Ende {m} ===")
-        return "".join(teile) + "\n\n"
+    def _antwort_des_anderen(self, spiel_id: str, modell: str, runde: str, titel: str) -> str:
+        anderes_modell = next(m for m in MODELLE if m != modell)
+        r = self.db.runde(spiel_id, anderes_modell, runde)
+        if not r or not r["antwort"]:
+            return ""
+        text = r["antwort"]
+        if r["nachgefragt"] and r["nachfrage_antwort"]:
+            text += "\n\n(Korrigierter Datenblock)\n" + r["nachfrage_antwort"]
+        return f"\n\n=== {titel} von {anderes_modell} ===\n{text}\n=== Ende {anderes_modell} ===\n\n"
 
     # -- Eine Runde für ein Modell ------------------------------------------------------------
     async def _modell_runde(self, spiel: dict, modell: str, runde: str, prompt: str, *,
@@ -212,7 +236,7 @@ class Analyse:
         chat = self.db.chat(sid, modell)
         try:
             await self._oeffnen_mit_login(adapter, sid, chat["url"] if chat and chat["url"] else None)
-            antwort = await adapter.senden(prompt, timeout)
+            antwort = await adapter.senden(prompt, timeout, datenblock_erwartet=datenblock_runden is not None)
             self.db.setze_chat(sid, modell, url=adapter.chat_url, modellname_ui=adapter.modellname_ui, adapter=adapter.art)
             self.db.schreibe_runde(sid, modell, runde, antwort=antwort)
             for fund in aktionsaufforderungen(antwort, self.cfg):
@@ -305,6 +329,42 @@ class Analyse:
         return ok
 
     # -- Gesamtablauf pro Spiel -----------------------------------------------------------------
+    def vorbereiten_modellwechsel(self) -> list[str]:
+        """Archiviere die alte Debatte anstehender Spiele und bestimme, welche Analysen weiterlaufen."""
+        fortsetzen = []
+        min_vor = self.cfg.f("wettfenster.min_minuten_vor_anpfiff")
+        with self.db.transaktion():
+            spiele = self.db.alle(
+                "SELECT s.* FROM spiele s WHERE s.ergebnis IS NULL AND s.anpfiff > ? AND EXISTS ("
+                "SELECT 1 FROM runden r WHERE r.spiel_id=s.id AND r.modell='GPT' AND r.runde NOT LIKE 'archiv:%') "
+                "ORDER BY s.anpfiff",
+                (zeit.iso(zeit.jetzt()),),
+            )
+            for spiel in spiele:
+                sid = spiel["id"]
+                for r in self.db.runden_von(sid):
+                    erste = (r["modell"] in MODELLE and r["runde"] in ("1", "1+4")
+                             and r["status"] == "fertig" and r["gueltig"]
+                             and self.cfg.e(f"adapter.{r['modell']}") != "browser")
+                    if not erste:
+                        self.db.ausfuehren("UPDATE runden SET runde=? WHERE id=?",
+                                           (f"archiv:{r['id']}:{r['runde']}", r["id"]))
+                for modell in MODELLE:
+                    chat = self.db.chat(sid, modell)
+                    if chat and (chat["adapter"] == "browser" or self.cfg.e(f"adapter.{modell}") == "browser"):
+                        self.db.setze_chat(sid, modell, url=None)
+                alt = spiel["analyse_status"]
+                zeit_reicht = zeit.minuten_bis(spiel["anpfiff"]) > min_vor
+                status = alt if alt in ("neu", "abgewaehlt") else ("abgebrochen" if zeit_reicht else "unvollstaendig")
+                self.db.setze_spiel(sid, analyse_status=status,
+                                    advocatus=MODELLE[spiel["reihenfolge"] % len(MODELLE)],
+                                    hinweis="Modellwechsel: Debatte wird mit Claude und Gemini neu gerechnet")
+                ampel.bewerte(self.db, self.cfg, sid)
+                self._log(sid, "Alte Debatte für den Modellwechsel archiviert")
+                if zeit_reicht and spiel["ausgewaehlt"] and alt in (*LAUFEND, "warte_aufstellung", "fertig"):
+                    fortsetzen.append(sid)
+        return fortsetzen
+
     def starte(self, spiel_ids: list[str]) -> list[str]:
         gestartet = []
         for sid in spiel_ids:
@@ -324,7 +384,8 @@ class Analyse:
         if bis <= min_vor:
             self._status(spiel_id, "unvollstaendig", "Analyse unvollständig: zu kurz vor Anpfiff")
             return
-        kalt = bis < self.cfg.f("ablauf.kaltstart_minuten") or bool(spiel["kaltstart"])
+        normal_begonnen = any(self.db.runde(spiel_id, m, "1") for m in MODELLE)
+        kalt = bool(spiel["kaltstart"]) or (not normal_begonnen and bis < self.cfg.f("ablauf.kaltstart_minuten"))
         if kalt and not spiel["kaltstart"]:
             self.db.setze_spiel(spiel_id, kaltstart=1)
             self._log(spiel_id, f"Kaltstart: nur {bis:.0f} Minuten bis Anpfiff – Runden werden zusammengelegt, Mindest-Edge 6 %")
@@ -393,10 +454,14 @@ class Analyse:
         async with self.sem:
             self._status(sid, "r2", "Runde 2 – Kritik")
             prompts = {}
+            advocatus = spiel["advocatus"]
+            if advocatus not in MODELLE:
+                advocatus = MODELLE[spiel["reihenfolge"] % len(MODELLE)]
+                self.db.setze_spiel(sid, advocatus=advocatus)
             for m in MODELLE:
                 p = self._fuelle(self.cfg.prompt("runde_2"),
-                                 ANTWORTEN=self._antworten_der_anderen(sid, m, "1", "Analyse (Runde 1)"))
-                if spiel["advocatus"] == m:
+                                 ANTWORTEN=self._antwort_des_anderen(sid, m, "1", "Analyse (Runde 1)"))
+                if advocatus == m:
                     p += "\n\n" + self.cfg.prompt("advocatus_diaboli").strip()
                 prompts[m] = p
             if not await self._runde_alle(spiel, "2", prompts, datenblock_runden=None, fair=fair):
@@ -407,7 +472,7 @@ class Analyse:
             self._status(sid, "r3", "Runde 3 – Revision")
             prompts = {
                 m: self._fuelle(self.cfg.prompt("runde_3"),
-                                KRITIKEN=self._antworten_der_anderen(sid, m, "2", "Kritik (Runde 2)"))
+                                KRITIKEN=self._antwort_des_anderen(sid, m, "2", "Kritik (Runde 2)"))
                 + "\n\n" + self._anweisung(m, self._spiel_text(spiel), 3, fair)
                 for m in MODELLE
             }
@@ -432,7 +497,7 @@ class Analyse:
             self._status(sid, "r2+3", "Kaltstart: Runde 2+3 – Kritik und Revision")
             prompts = {
                 m: self._fuelle(self.cfg.prompt("kaltstart_runde_2_3"),
-                                ANTWORTEN=self._antworten_der_anderen(sid, m, "1+4", "Analyse (Runde 1)"))
+                                ANTWORTEN=self._antwort_des_anderen(sid, m, "1+4", "Analyse (Runde 1)"))
                 + "\n\n" + self._anweisung(m, self._spiel_text(spiel), 3, fair)
                 for m in MODELLE
             }
@@ -475,8 +540,13 @@ class Analyse:
     async def _runde_4(self, spiel: dict) -> None:
         sid = spiel["id"]
         async with self.sem:
+            auf, stand = await self.offizielle_aufstellung_lesen(spiel)
+            if not (auf and auf.get("offiziell")):
+                self.db.setze_spiel(sid, aufstellungen_offiziell=0, aufstellungen_zeit=None)
+                self._status(sid, "warte_aufstellung", "Warte auf offizielle Aufstellungen (Runde 4)")
+                return
+            self.db.setze_spiel(sid, aufstellungen_offiziell=1, aufstellungen_zeit=stand)
             self._status(sid, "r4", "Runde 4 – Aufstellungen und aktuelle Quoten")
-            pp, auf, stand = await self.aufstellung_lesen(spiel)
             ref, tip = await self.quoten_lesen(spiel, "update")
             upd = update_text(spiel=spiel, aufstellung=auf, referenz=ref, tipico=tip, zeitpunkt=stand)
             self.db.ausfuehren("INSERT INTO datenpakete(spiel_id, art, text, json, zeit) VALUES(?,?,?,?,?)",

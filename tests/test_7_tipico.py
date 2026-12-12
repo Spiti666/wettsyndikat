@@ -42,6 +42,18 @@ def spiel(db):
     return spiel_anlegen(db, minuten=180)
 
 
+def test_spielseite_akzeptiert_kurzes_tipico_datum(cfg, db, spiel):
+    seite = seite_modul.TipicoSeite(None, cfg, db, NotAus(), TeamZuordnung(cfg))
+    spiel = {**spiel, "anpfiff": "2026-12-12T14:30:00+00:00"}
+    kopf = "1. Bundesliga\nSchalke 04\n15:30 12.12\nBorussia Dortmund"
+
+    seite.pruefe_spielseite(spiel, kopf)
+
+    for datum in ("13.12", "12.123", "12,12"):
+        with pytest.raises(seite_modul.Abbruch, match="Datum"):
+            seite.pruefe_spielseite(spiel, kopf.replace("12.12", datum))
+
+
 async def test_probelauf_fuellt_wettschein_platziert_aber_nicht(cfg, db, spiel):
     sz = TipicoSzenario(anpfiff=spiel["anpfiff"])
     wid = neue_wette(db, probelauf=1)

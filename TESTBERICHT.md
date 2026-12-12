@@ -1,4 +1,16 @@
-# Testbericht – Wettsyndikat v1.0
+# Testbericht – Wettsyndikat
+
+## Stand zur GitHub-Übergabe am 12. Dezember 2026
+
+- **151 Tests bestanden** im vollständigen Lauf vom 11. Dezember. Die abschließende gezielte Prüfung der betroffenen Module bestand mit **44 Tests**. Der vollständige Lauf meldete Warnungen zur Starlette-Schnittstelle und zur Windows-Transportbereinigung.
+- **79 Tests bestanden** beim erneuten gezielten Lauf vor der Veröffentlichung am 12. Dezember. Zusätzlich wurden JavaScript-Syntax, Node-Paketmanifest und Lockdatei sowie die lokalen Dokumentationslinks geprüft.
+- **Live verifiziert.** Alle 15 Wochenendpartien erhielten vollständige Kicker-Vorschauen. Die Neuberechnung mit Claude und Gemini lieferte 90 gültige Modellantworten bis Runde 3. Die Bestätigung offizieller Aufstellungen über Kicker wurde an echten Spielseiten beider Ligen geprüft. Im Zeitplantest blieben voraussichtliche Startelfen im Wartestatus.
+- **Hintergrundbetrieb.** Eine getrennte Chrome-Verbindung wurde im Test beim nächsten Abruf wieder aufgebaut. Nach dem Neustart waren Zeitplan und KI-Brücke aktiv. Windows bestätigte den Schutz vor automatischem Standby während der App-Laufzeit.
+- Die Prüfung eines echten Tipico-Platzierungsklicks mit nachfolgender sichtbarer Wett-ID steht weiterhin aus. Die Platzierungsszenarien der Tests verwenden nachgebaute Tipico-Seiten.
+
+[Fortschritt und Übergabe](FORTSCHRITT.md)
+
+## Historische Abnahme der Version 1.0 vom 6. Dezember
 
 **Datum:** 06.12.2026 · **Umgebung:** Windows 11, Python 3.12, Google Chrome (headless für die Tests) · **Ergebnis:** **138 von 138 automatischen Tests bestanden** (Laufzeit ca. 12 Minuten, `tests_starten.bat`).
 

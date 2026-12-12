@@ -2,13 +2,13 @@
 
 Regeln (Reihenfolge = Reihenfolge der Codes bei „erste verletzte Regel"):
   E  Edge bei der aktuellen Tipico-Quote mindestens MIN_EDGE
-  R  Alle drei Modelle sehen den Ausgang über der fairen Marktwahrscheinlichkeit
+  R  Beide Modelle sehen den Ausgang über der fairen Marktwahrscheinlichkeit
   S  Streuung für diesen Ausgang höchstens MAX_STREUUNG
   G  Mindestens ein belegter Grund, als „nein" oder „teilweise" eingepreist
      markiert, von mindestens zwei Modellen genannt oder in Runde 2 nicht
      widerlegt
   Q  Tipico-Quote im QUOTENBEREICH
-  A  Analyse vollständig: alle Runden, alle drei Modelle, offizielle
+  A  Analyse vollständig: alle Runden, beide Modelle, offizielle
      Aufstellungen berücksichtigt
   L  Kein Limit erreicht, höchstens eine Wette pro Spiel
 
@@ -27,6 +27,7 @@ import unicodedata
 from typing import Any, Mapping
 
 from . import rechnung as R
+from . import zeit
 from .config import MODELLE, Konfig
 from .db import AKTIVE_STATUS, DB
 from .sperren import limit_status
@@ -34,7 +35,7 @@ from .sperren import limit_status
 REGEL_CODES = ("E", "R", "S", "G", "Q", "A", "L")
 REGEL_TEXT = {
     "E": "Edge bei der aktuellen Tipico-Quote mindestens MIN_EDGE",
-    "R": "Alle drei Modelle über der fairen Marktwahrscheinlichkeit",
+    "R": "Alle Analysten über der fairen Marktwahrscheinlichkeit",
     "S": "Streuung höchstens MAX_STREUUNG",
     "G": "Mindestens ein belegter, nicht eingepreister Grund (2 Modelle oder nicht widerlegt)",
     "Q": "Tipico-Quote im Quotenbereich",
@@ -191,7 +192,7 @@ def bewerte_daten(
         }
 
     gewichte = cfg.gewichte()
-    if len(erste_bl) == 3:
+    if len(erste_bl) == len(MODELLE):
         out["konsens_r1"] = R.konsens({m: _anteile(b) for m, b in erste_bl.items()}, gewichte)
 
     if fehlend:
@@ -200,7 +201,7 @@ def bewerte_daten(
         return ergebnis("gelb", None, "Analyse noch nicht gestartet")
     if not referenz:
         return ergebnis("gelb", None, "Referenzquote nicht gefunden – bitte prüfen oder manuell eintragen")
-    if len(letzte_bl) < 3:
+    if len(letzte_bl) < len(MODELLE):
         return ergebnis("gelb", None, "Analyse läuft")
 
     anteile = {m: _anteile(b) for m, b in letzte_bl.items()}
@@ -228,9 +229,14 @@ def bewerte_daten(
     erste_mit_aufstellung = kaltstart and bool(r1_mit_aufstellung) and all(
         runden_status.get(m, {}).get("1+4") == "fertig" for m in MODELLE
     )
-    final_fertig = all(any(runden_status.get(m, {}).get(r) == "fertig" for r in rs["final"]) for m in MODELLE)
-    a_ok = final_fertig and (update_fertig or erste_mit_aufstellung)
-    a_text = "vollständig" if a_ok else ("Aufstellungen fehlen noch" if final_fertig else "Runden laufen")
+    vorbereitung_fertig = all(
+        any(runden_status.get(m, {}).get(r) == "fertig" for r in rs[phase])
+        for m in MODELLE for phase in ("erste", "kritik", "final")
+    )
+    a_ok = vorbereitung_fertig and aufstellungen_offiziell and (update_fertig or erste_mit_aufstellung)
+    a_text = "Runden laufen"
+    if vorbereitung_fertig:
+        a_text = "vollständig" if a_ok else ("Runde 4 steht aus" if aufstellungen_offiziell else "Aufstellungen fehlen noch")
 
     l_ok = not limit_gesperrt and not wette_vorhanden
     l_text = "frei" if l_ok else (limit_grund or "Auf dieses Spiel wurde bereits gewettet")
@@ -248,7 +254,7 @@ def bewerte_daten(
         ueber = {m: anteile[m][a] > fair[a] for m in MODELLE}
         reg["R"] = {
             "ok": all(ueber.values()),
-            "text": "alle drei über fair" if all(ueber.values())
+            "text": "beide über fair" if all(ueber.values())
             else "nicht über fair: " + ", ".join(m for m, ok in ueber.items() if not ok),
         }
         reg["S"] = {
@@ -301,10 +307,18 @@ def bewerte(db: DB, cfg: Konfig, spiel_id: str, *, speichern: bool = True) -> di
         raise KeyError(spiel_id)
     bloecke: dict[str, dict[str, dict]] = {m: {} for m in MODELLE}
     status: dict[str, dict[str, str]] = {m: {} for m in MODELLE}
-    for r in db.runden_von(spiel_id):
-        status.setdefault(r["modell"], {})[r["runde"]] = r["status"]
+    runden = db.runden_von(spiel_id)
+    if (spiel["analyse_status"] == "fertig" and zeit.minuten_bis(spiel["anpfiff"]) <= 0
+            and any(r["modell"] == "GPT" for r in runden)):
+        bisher = db.letzte_bewertung(spiel_id)
+        if bisher:
+            return {**bisher["daten"], "archiviert": True}
+    for r in runden:
+        if r["modell"] not in MODELLE:
+            continue
+        status[r["modell"]][r["runde"]] = r["status"]
         if r["status"] == "fertig" and r["gueltig"] and r["datenblock"]:
-            bloecke.setdefault(r["modell"], {})[r["runde"]] = json.loads(r["datenblock"])
+            bloecke[r["modell"]][r["runde"]] = json.loads(r["datenblock"])
     ref_row = db.letzte_quoten(spiel_id, "referenz")
     tip_row = db.letzte_quoten(spiel_id, "tipico")
     st = limit_status(db, cfg)

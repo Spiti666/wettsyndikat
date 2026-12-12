@@ -15,6 +15,9 @@ from . import zeit
 from .config import MODELLE, Konfig
 from .db import DB
 
+# Das Exportformat behält die Spalten älterer Spieltage.
+CSV_MODELLE = ("Claude", "GPT", "Gemini")
+
 
 def _p(d: dict | None, a: str) -> float | None:
     if not d:
@@ -46,6 +49,7 @@ def logbuch(db: DB, *, von: str | None = None, bis: str | None = None) -> list[d
         bew = db.letzte_bewertung(sid)
         bd = bew["daten"] if bew else {}
         chats = {c["modell"]: c for c in db.alle("SELECT * FROM chats WHERE spiel_id=?", (sid,))}
+        modelle = (*MODELLE, "GPT") if "GPT" in (bd.get("modelle_r1") or {}) else MODELLE
         wetten = db.alle("SELECT * FROM wetten WHERE spiel_id=? AND probelauf=0 AND status IN "
                          "('platziert','unklar','nicht_platziert','laeuft','vorbereitung','uebermittlung','wartet_fenster','rueckfrage','bestaetigt') "
                          "ORDER BY id", (sid,))
@@ -83,8 +87,8 @@ def logbuch(db: DB, *, von: str | None = None, bis: str | None = None) -> list[d
             "tipico": _quoten(db.erste_quoten(sid, "tipico")),
             "modelle_r1": bd.get("modelle_r1") or {},
             "modelle_letzte": bd.get("modelle_letzte") or {},
-            "modellnamen": {m: (chats.get(m) or {}).get("modellname_ui") for m in MODELLE},
-            "chat_urls": {m: (chats.get(m) or {}).get("url") for m in MODELLE},
+            "modellnamen": {m: (chats.get(m) or {}).get("modellname_ui") for m in modelle},
+            "chat_urls": {m: (chats.get(m) or {}).get("url") for m in modelle},
             "konsens": bd.get("konsens"),
             "konsens_r1": bd.get("konsens_r1"),
             "streuung": bd.get("streuung"),
@@ -120,7 +124,7 @@ def csv_export(eintraege: list[dict]) -> str:
     w = csv.writer(puffer, delimiter=";", lineterminator="\r\n")
     kopf = ["Datum", "Liga", "Paarung", "Anpfiff", "Kaltstart",
             "Ref 1", "Ref X", "Ref 2", "Ref Anbieter", "Ref Uhrzeit", "Tipico 1", "Tipico X", "Tipico 2", "Tipico Uhrzeit"]
-    for m in MODELLE:
+    for m in CSV_MODELLE:
         kopf += [f"{m} R1 1", f"{m} R1 X", f"{m} R1 2", f"{m} letzte 1", f"{m} letzte X", f"{m} letzte 2",
                  f"{m} Modell (Oberfläche)", f"{m} Chat"]
     kopf += ["Konsens 1", "Konsens X", "Konsens 2", "Streuung 1", "Streuung X", "Streuung 2",
@@ -134,7 +138,7 @@ def csv_export(eintraege: list[dict]) -> str:
         z = [e["datum"], e["liga"], e["paarung"], zeit.uhrzeit_text(e["anpfiff"]), "ja" if e["kaltstart"] else "nein",
              _z(ref.get("1")), _z(ref.get("X")), _z(ref.get("2")), ref.get("anbieter") or "", zeit.uhrzeit_text(ref.get("zeit")) if ref else "",
              _z(tip.get("1")), _z(tip.get("X")), _z(tip.get("2")), zeit.uhrzeit_text(tip.get("zeit")) if tip else ""]
-        for m in MODELLE:
+        for m in CSV_MODELLE:
             r1, rl = e["modelle_r1"].get(m) or {}, e["modelle_letzte"].get(m) or {}
             z += [_z(r1.get("1"), 1), _z(r1.get("X"), 1), _z(r1.get("2"), 1),
                   _z(rl.get("1"), 1), _z(rl.get("X"), 1), _z(rl.get("2"), 1),
@@ -261,23 +265,37 @@ def auswertung(db: DB, cfg: Konfig, *, von: str | None = None, bis: str | None =
         "gewinn_verlust": {"summe": gesetzt["gewinn"], "einsatz": gesetzt["einsatz"], "zweitrangig": True},
         "wetten_gesamt": alle_echten,
         "hinweis": hinweis,
-        "gewichte_vorschlag": db.zustand("gewichte_vorschlag"),
+        "gewichte_vorschlag": aktueller_gewichte_vorschlag(db),
     }
+
+
+def aktueller_gewichte_vorschlag(db: DB) -> dict | None:
+    vorschlag = db.zustand("gewichte_vorschlag")
+    if vorschlag and set(vorschlag.get("gewichte", {})) == set(MODELLE):
+        return vorschlag
+    return None
 
 
 def gewichte_vorschlagen(db: DB, cfg: Konfig) -> dict | None:
     """Ab 50 ausgewerteten Spielen: Gewicht ∝ 1/Brier, höchstens einmal im Monat.
     Der Nutzer bestätigt den Vorschlag in den Einstellungen."""
-    alt = db.zustand("gewichte_vorschlag")
+    alt = aktueller_gewichte_vorschlag(db)
     heute = zeit.heute_lokal()
     tage = int(cfg.e("konsens.vorschlag_hoechstens_alle_tage", 30))
     if alt and alt.get("datum") and date.fromisoformat(alt["datum"]) > heute - timedelta(days=tage):
         return alt
-    a = auswertung(db, cfg)
-    n = a["brier"]["anzahl"]
+    werte = []
+    for e in logbuch(db):
+        modelle = e["modelle_letzte"]
+        if not e["ergebnis"] or e["analyse_status"] != "fertig" or set(modelle) != set(MODELLE):
+            continue
+        spielwerte = {m: _brier_aus(modelle[m], e["ergebnis"], True) for m in MODELLE}
+        if all(v is not None for v in spielwerte.values()):
+            werte.append(spielwerte)
+    n = len(werte)
     if n < int(cfg.e("konsens.min_spiele_fuer_brier_gewichte", 50)):
         return alt
-    brier = a["brier"]["modelle"]
+    brier = {m: R.mittel(w[m] for w in werte) for m in MODELLE}
     if any(v is None for v in brier.values()):
         return alt
     vorschlag = {"datum": heute.isoformat(), "spiele": n, "brier": brier,

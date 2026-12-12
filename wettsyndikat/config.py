@@ -21,7 +21,7 @@ DATEN_DIR = Path(os.environ.get("WETTSYNDIKAT_DATEN", PROJEKT / "daten"))
 SCREENSHOT_DIR = DATEN_DIR / "screenshots"
 DB_PFAD = DATEN_DIR / "wettsyndikat.sqlite"
 
-MODELLE = ("Claude", "GPT", "Gemini")
+MODELLE = ("Claude", "Gemini")
 
 # Felder, bei denen ein HÖHERER Wert lockerer (riskanter) ist.
 LOCKERER_WENN_HOEHER = {
@@ -55,15 +55,9 @@ LOCKERER_WENN_NIEDRIGER = {
 EDITIERBAR: dict[str, type] = {
     **{f: float for f in LOCKERER_WENN_HOEHER | LOCKERER_WENN_NIEDRIGER},
     "probelauf": bool,
-    "konsens.gewichte.Claude": float,
-    "konsens.gewichte.GPT": float,
-    "konsens.gewichte.Gemini": float,
-    "adapter.Claude": str,
-    "adapter.GPT": str,
-    "adapter.Gemini": str,
-    "api_modelle.Claude": str,
-    "api_modelle.GPT": str,
-    "api_modelle.Gemini": str,
+    **{f"konsens.gewichte.{m}": float for m in MODELLE},
+    **{f"adapter.{m}": str for m in MODELLE},
+    **{f"api_modelle.{m}": str for m in MODELLE},
     "api_modelle.websuche": bool,
     "chrome.cdp_url": str,
     "autopilot.aktiv": bool,
@@ -71,7 +65,7 @@ EDITIERBAR: dict[str, type] = {
     "autopilot.einsatz": float,
     "autopilot.analyse_minuten_vor_anpfiff": float,
     "autopilot.mindestquote_toleranz": float,
-    **{f"ki.{m}.{f}": str for m in ("Claude", "GPT", "Gemini") for f in ("modell", "effort")},
+    **{f"ki.{m}.{f}": str for m in MODELLE for f in ("modell", "effort")},
 }
 
 
@@ -116,6 +110,14 @@ class Konfig:
     def laden(self) -> None:
         with self._lock:
             self._einstellungen = self._lade_datei("einstellungen.yaml")
+            gewichte = self._einstellungen.get("konsens", {}).get("gewichte", {})
+            if "GPT" in gewichte:
+                aktiv = self.gewichte()
+                gewichte.pop("GPT")
+                gewichte.update(aktiv)
+            for bereich in ("adapter", "api_modelle", "ki"):
+                self._einstellungen.get(bereich, {}).pop("GPT", None)
+            self._einstellungen.get("ki", {}).get("Claude", {}).pop("ersatzmodell", None)
             self.prompts = dict(self._lade_datei("prompts.yaml"))
             self.selektoren = self._lade_datei("selektoren.yaml")
             self.teams = self._lade_datei("teams.yaml")
@@ -147,8 +149,11 @@ class Konfig:
             return standard
 
     def gewichte(self) -> dict[str, float]:
-        g = {m: float(self.e(f"konsens.gewichte.{m}", 1 / 3)) for m in MODELLE}
-        summe = sum(g.values()) or 1.0
+        gleich = 1 / len(MODELLE)
+        g = {m: float(self.e(f"konsens.gewichte.{m}", gleich)) for m in MODELLE}
+        summe = sum(g.values())
+        if not summe:
+            return dict.fromkeys(MODELLE, gleich)
         return {m: w / summe for m, w in g.items()}
 
     # -- Ändern ------------------------------------------------------------
@@ -226,7 +231,7 @@ class Konfig:
         if any(p.startswith("konsens.gewichte.") for p in sauber):
             summe = sum(float(nach(f"konsens.gewichte.{m}")) for m in MODELLE)
             if abs(summe - 1.0) > 0.01:
-                raise ValueError("Die drei Gewichte müssen zusammen 1 ergeben")
+                raise ValueError("Die Gewichte müssen zusammen 1 ergeben")
         return sauber
 
     def speichern(self, aenderungen: dict[str, Any]) -> None:

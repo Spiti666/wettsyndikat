@@ -7,8 +7,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObjec
 if errorlevel 1 (echo Fehler beim Einrichten. & pause & exit /b 1)
 echo.
 echo Fertig. Wichtig fuer den Betrieb ohne Sie:
-echo  - Energieoptionen: "Energie sparen / Ruhezustand" auf NIE stellen, sonst schlaeft der PC ein.
-echo  - Bei tipico.de im Wettsyndikat-Chrome mit "Angemeldet bleiben" einloggen.
-echo  - Autopilot in der Oberflaeche einschalten (Einstellungen - Autopilot).
+echo  - Den PC und die angemeldete Windows-Sitzung weiterlaufen lassen.
+echo  - Der Zeitplan prueft die offiziellen Startelfen auch bei ausgeschaltetem Autopilot.
+echo  - Bei manueller Wettentscheidung den Autopilot ausgeschaltet lassen.
 echo Entfernen: autostart_entfernen.bat
 pause

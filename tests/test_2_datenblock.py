@@ -23,9 +23,9 @@ def test_gueltiger_block():
 
 
 def test_block_im_codeblock_und_mit_text_davor():
-    daten = json.loads(block("GPT", 3, (45, 28, 27)).split("DATENBLOCK START")[1].split("DATENBLOCK ENDE")[0])
+    daten = json.loads(block("Gemini", 3, (45, 28, 27)).split("DATENBLOCK START")[1].split("DATENBLOCK ENDE")[0])
     text = "Analyse …\nDATENBLOCK START\n```json\n" + json.dumps(daten) + "\n```\nDATENBLOCK ENDE\n"
-    assert pruefe(text, "GPT", (3,)).gueltig
+    assert pruefe(text, "Gemini", (3,)).gueltig
 
 
 def test_letzter_block_zaehlt():
@@ -33,6 +33,17 @@ def test_letzter_block_zaehlt():
     pr = pruefe(text, "Gemini")
     assert pr.gueltig
     assert pr.daten["p"]["1"] == 46
+
+
+def test_zeichen_vor_marker_verschieben_die_json_grenzen_nicht():
+    anpassungen = [{"faktor": "Ausfall", "ausgang": "2", "prozentpunkte": 2,
+                   "quelle": "FotMob", "eingepreist": "unklar"}]
+    text = "Die größte Unsicherheit: Wie groß ist der Einfluss des Ausfalls?\n\n" + block(
+        "Gemini", 1, (46, 28, 26), anpassungen=anpassungen
+    ).replace("DATENBLOCK START", "Datenblock Start")
+    pr = pruefe(text, "Gemini")
+    assert pr.gueltig, pr.fehler
+    assert pr.daten["anpassungen"][0]["faktor"] == "Ausfall"
 
 
 def test_summe_nicht_100():
@@ -72,9 +83,10 @@ def test_json_kaputt():
 
 
 def test_falsches_modell_und_falsche_runde():
-    pr = pruefe(block("GPT", 3, (45.4, 28.1, 26.5)), modell="Claude", runden=(1,))
+    pr = pruefe(block("Gemini", 3, (45.4, 28.1, 26.5)), modell="Claude", runden=(1,))
     assert not pr.gueltig
     assert any("passt nicht zu Claude" in f for f in pr.fehler)
+    assert not pruefe(block("GPT", 1, (45.4, 28.1, 26.5)), modell="GPT", runden=(1,)).gueltig
     assert any("runde 3" in f for f in pr.fehler)
 
 

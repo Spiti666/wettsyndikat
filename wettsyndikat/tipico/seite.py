@@ -256,8 +256,10 @@ class TipicoSeite:
         if anpfiff.strftime("%H:%M") not in kopf:
             raise Abbruch(f"Anstoßzeit {anpfiff:%H:%M} auf der Tipico-Seite nicht gefunden – abgebrochen")
         heute = zeit.heute_lokal()
+        kurzes_datum = re.escape(anpfiff.strftime("%d.%m"))
         datum_ok = (
             anpfiff.strftime("%d.%m.") in kopf
+            or re.search(rf"(?<!\d){anpfiff:%H:%M}\s+{kurzes_datum}(?![\d.,])", kopf)
             or (anpfiff.date() == heute and re.search(r"\bheute\b", kopf, re.I))
             or (anpfiff.date() == heute + timedelta(days=1) and re.search(r"\bmorgen\b", kopf, re.I))
         )

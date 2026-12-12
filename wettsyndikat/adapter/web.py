@@ -125,7 +125,7 @@ class WebChatAdapter(Analyst):
             if finder.treffer(text, self.sel.get("login_texte", [])):
                 raise await self._fehler("login", f"Bitte bei {self.sel.get('seite')} neu einloggen")
             raise await self._fehler("fehler", "Eingabefeld nicht gefunden – Selektor in config/selektoren.yaml prüfen")
-        # Manche Seiten (ChatGPT, Gemini) erlauben anonymes Chatten: Ein sichtbarer
+        # Manche Seiten erlauben anonymes Chatten: Ein sichtbarer
         # „Anmelden“-Knopf heißt trotz Eingabefeld „nicht eingeloggt“.
         if await self._anmelden_sichtbar():
             raise await self._fehler("login", f"Bitte bei {self.sel.get('seite')} neu einloggen")
@@ -183,7 +183,7 @@ class WebChatAdapter(Analyst):
                 await self.page.keyboard.press("Enter")
             await asyncio.sleep(1.0)
 
-    async def senden(self, text: str, timeout_s: float) -> str:
+    async def senden(self, text: str, timeout_s: float, *, datenblock_erwartet: bool = True) -> str:
         if self.page is None or self.page.is_closed():
             raise AdapterFehler("fehler", "Chat-Tab ist nicht offen")
         stabil = float(self.cfg.e("ablauf.antwort_stabil_sek", 10))

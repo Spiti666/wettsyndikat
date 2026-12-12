@@ -8,20 +8,21 @@ from conftest import block
 
 from wettsyndikat import zeit
 from wettsyndikat.adapter.base import AdapterFehler, Analyst
+from wettsyndikat.config import MODELLE
 
 REF = {"1": 2.10, "X": 3.40, "2": 3.60}     # fair 45,4 / 28,1 / 26,5
 TIPICO = {"1": 2.15, "X": 3.30, "2": 3.50}
 GRUND = {"faktor": "Stammtorhüter Kobel fällt kurzfristig aus", "ausgang": "1", "prozentpunkte": 3,
          "quelle": "kicker.de 06.12.", "eingepreist": "nein"}
-P = {"Claude": (50.0, 27.0, 23.0), "GPT": (49.0, 27.5, 23.5), "Gemini": (49.5, 27.0, 23.5)}
+P = {"Claude": (50.0, 27.0, 23.0), "Gemini": (49.0, 27.5, 23.5)}
 
 
 class Drehbuch:
     """Steuert, was die simulierten Modelle antworten."""
 
     def __init__(self):
-        self.prompts: dict[str, list[str]] = {"Claude": [], "GPT": [], "Gemini": []}
-        self.geoeffnet: dict[str, list] = {"Claude": [], "GPT": [], "Gemini": []}
+        self.prompts: dict[str, list[str]] = {m: [] for m in MODELLE}
+        self.geoeffnet: dict[str, list] = {m: [] for m in MODELLE}
         self.ungueltig_einmal: set[str] = set()      # Modelle, deren erster Block ungültig ist
         self.immer_ungueltig: set[str] = set()
         self.fehler: dict[str, str] = {}             # Modell -> art (timeout/limit/login)
@@ -43,7 +44,7 @@ class FakeAdapter(Analyst):
         self.chat_url = chat_url or f"https://chat.test/{self.modell}/{spiel_id}"
         self.modellname_ui = f"{self.modell}-Testmodell"
 
-    async def senden(self, text, timeout_s):
+    async def senden(self, text, timeout_s, *, datenblock_erwartet=True):
         self.buch.prompts[self.modell].append(text)
         m_spiel = re.search(r"Spiel: ([^\n]+?)\. Markt", text)   # Paarung aus dem Runde-1-Prompt merken
         sid = getattr(self, "spiel_id", None)
@@ -63,8 +64,9 @@ class FakeAdapter(Analyst):
             if self.modell in self.buch.immer_ungueltig:
                 return "Entschuldigung, hier ist er: DATENBLOCK START {kaputt} DATENBLOCK ENDE"
             return block(self.modell, self._letzte_runde, P[self.modell], anpassungen=[GRUND], spiel=spiel)
-        if not m:
+        if not datenblock_erwartet:
             return f"Kritik von {self.modell}: Größte Meinungsverschiedenheit beim Heimsieg (1 Pp)."
+        assert m is not None
         runde = int(m.group(1))
         self._letzte_runde = runde
         if self.modell in self.buch.immer_ungueltig or (

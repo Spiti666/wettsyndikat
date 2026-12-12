@@ -2,6 +2,7 @@
 import pytest
 
 from wettsyndikat.ampel import aehnlich, bewerte_daten, regel_g
+from wettsyndikat.config import MODELLE
 
 REF = {"1": 2.10, "X": 3.40, "2": 3.60}       # fair 45,4 / 28,1 / 26,5
 GRUND = {"faktor": "Stammtorhüter Kobel fällt kurzfristig aus", "ausgang": "1", "prozentpunkte": 3,
@@ -14,9 +15,8 @@ def blk(p, anp=None, runde=3):
 
 
 def standard(cfg, **ueber):
-    """Alle drei Modelle sehen Heimsieg bei ~50 %, Tipico zahlt 2,15."""
-    letzte = {"Claude": blk((50, 27, 23), [GRUND]), "GPT": blk((49, 27.5, 23.5), [GRUND]),
-              "Gemini": blk((49.5, 27, 23.5), [])}
+    """Beide Modelle sehen Heimsieg bei ~50 %, Tipico zahlt 2,15."""
+    letzte = {"Claude": blk((50, 27, 23), [GRUND]), "Gemini": blk((49, 27.5, 23.5), [])}
     erste = {m: blk(tuple(b["p"].values()), b["anpassungen"], 1) for m, b in letzte.items()}
     bloecke = {m: {"1": erste[m], "3": letzte[m], "4": {**letzte[m], "runde": 4}} for m in letzte}
     status = {m: {"1": "fertig", "2": "fertig", "3": "fertig", "4": "fertig"} for m in letzte}
@@ -42,7 +42,7 @@ def test_regel_e_edge_zu_klein(cfg):
 
 
 def test_regel_r_ein_modell_nicht_ueber_fair(cfg):
-    bloecke = {m: {"1": blk((50, 27, 23), [GRUND], 1), "4": blk((50, 27, 23), [GRUND], 4)} for m in ("Claude", "GPT")}
+    bloecke = {"Claude": {"1": blk((50, 27, 23), [GRUND], 1), "4": blk((50, 27, 23), [GRUND], 4)}}
     bloecke["Gemini"] = {"1": blk((45, 28, 27), [], 1), "4": blk((45, 28, 27), [], 4)}  # 45 < 45,4 fair
     b = standard(cfg, bloecke=bloecke, tipico={"1": 2.30, "X": 3.30, "2": 3.50})
     assert b["ampel"] == "rot" and b["code"] == "R", b["grund"]
@@ -50,7 +50,6 @@ def test_regel_r_ein_modell_nicht_ueber_fair(cfg):
 
 def test_regel_s_streuung(cfg):
     bloecke = {"Claude": {"1": blk((53, 25, 22), [GRUND], 1), "4": blk((53, 25, 22), [GRUND], 4)},
-               "GPT": {"1": blk((53, 25, 22), [GRUND], 1), "4": blk((53, 25, 22), [GRUND], 4)},
                "Gemini": {"1": blk((45.5, 28, 26.5), [], 1), "4": blk((45.5, 28, 26.5), [], 4)}}  # Streuung 7,5 ok
     b = standard(cfg, bloecke=bloecke)
     assert b["regeln"]["1"]["S"]["ok"]
@@ -64,15 +63,20 @@ def test_regel_q_quotenbereich(cfg):
     assert not b["regeln"]["1"]["Q"]["ok"]
 
 
-def test_regel_a_aufstellungen_fehlen_gelb(cfg):
-    status = {m: {"1": "fertig", "2": "fertig", "3": "fertig"} for m in ("Claude", "GPT", "Gemini")}
-    b = standard(cfg, runden_status=status, analyse_status="warte_aufstellung", aufstellungen_offiziell=False)
+@pytest.mark.parametrize("runde_vier", [False, True])
+def test_regel_a_aufstellungen_fehlen_gelb(cfg, runde_vier):
+    status = {m: {"1": "fertig", "2": "fertig", "3": "fertig"} for m in MODELLE}
+    if runde_vier:
+        for runden in status.values():
+            runden["4"] = "fertig"
+    b = standard(cfg, runden_status=status, analyse_status="fertig" if runde_vier else "warte_aufstellung",
+                 aufstellungen_offiziell=False)
     assert b["ampel"] == "gelb"
     assert "Aufstellungen fehlen" in b["grund"]
 
 
 def test_modell_fehlt_rot_a(cfg):
-    status = {m: {"1": "fertig", "2": "fertig", "3": "fertig", "4": "fertig"} for m in ("Claude", "GPT")}
+    status = {"Claude": {"1": "fertig", "2": "fertig", "3": "fertig", "4": "fertig"}}
     status["Gemini"] = {"1": "fertig", "2": "fehlgeschlagen"}
     b = standard(cfg, runden_status=status)
     assert b["ampel"] == "rot" and b["code"] == "A"
@@ -90,7 +94,7 @@ def test_regel_l_limit_und_bereits_gewettet(cfg):
 
 
 def test_kaltstart_mindest_edge_6_prozent(cfg):
-    letzte = {"Claude": blk((50, 27, 23), [GRUND]), "GPT": blk((49, 27.5, 23.5), [GRUND]), "Gemini": blk((49.5, 27, 23.5))}
+    letzte = {"Claude": blk((50, 27, 23), [GRUND]), "Gemini": blk((49, 27.5, 23.5))}
     bloecke = {m: {"1+4": {**b, "runde": 1}, "2+3": b} for m, b in letzte.items()}
     status = {m: {"1+4": "fertig", "2+3": "fertig"} for m in letzte}
     b = standard(cfg, kaltstart=True, bloecke=bloecke, runden_status=status, r1_mit_aufstellung=True)
@@ -111,7 +115,7 @@ def test_regel_g_varianten(cfg):
     g = {"faktor": "Kobel fällt aus (Muskelverletzung)", "ausgang": "1", "prozentpunkte": 2, "quelle": "kicker", "eingepreist": "nein"}
     g2 = {**g, "faktor": "Torhüter Kobel fällt aus"}
     # zwei Modelle nennen ähnlichen Grund
-    ok, _ = regel_g("1", {"Claude": blk((50, 27, 23), [g]), "GPT": blk((50, 27, 23), [g2])}, {}, 0.34)
+    ok, _ = regel_g("1", {"Claude": blk((50, 27, 23), [g]), "Gemini": blk((50, 27, 23), [g2])}, {}, 0.34)
     assert ok
     # nur ein Modell, aber seit Runde 1 -> nicht widerlegt
     ok, _ = regel_g("1", {"Claude": blk((50, 27, 23), [g])}, {"Claude": blk((50, 27, 23), [g], 1)}, 0.34)
@@ -121,7 +125,7 @@ def test_regel_g_varianten(cfg):
     assert not ok
     # eingepreist „ja" zählt nicht, Quelle „nicht gefunden" zählt nicht
     ok, _ = regel_g("1", {"Claude": blk((50, 27, 23), [{**g, "eingepreist": "ja"}]),
-                          "GPT": blk((50, 27, 23), [{**g2, "quelle": "nicht gefunden"}])}, {}, 0.34)
+                          "Gemini": blk((50, 27, 23), [{**g2, "quelle": "nicht gefunden"}])}, {}, 0.34)
     assert not ok
 
 

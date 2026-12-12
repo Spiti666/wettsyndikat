@@ -53,40 +53,6 @@ chat:
       - "re:message limit reached"
       - "re:limit erreicht"
 
-  GPT:
-    seite: chatgpt.com
-    neuer_chat_url: https://chatgpt.com/
-    eingabe:
-      - css: "#prompt-textarea"
-      - rolle: textbox
-      - css: "div[contenteditable='true']"
-    senden:
-      - testid: "send-button"
-      - rolle: button
-        name: "re:^(send prompt|prompt senden|senden|send)$"
-    stopp:
-      - testid: "stop-button"
-      - rolle: button
-        name: "re:^(stop streaming|antwort stoppen|streaming beenden|stopp|stop|stoppen)$"
-    antwort:   # Stand 06.12.2026 live geprüft: data-chatgpt-assistant-response
-      - css: "[data-chatgpt-assistant-response]"
-      - css: "[data-markdown-text-style='assistant-message']"
-      - css: "div[data-message-author-role='assistant']"
-    modellname:
-      - rolle: button
-        name: "re:modell auswählen"
-      - testid: "model-switcher-dropdown-button"
-      - rolle: button
-        name: "re:(modell|model|chatgpt)"
-    websuche: []            # ChatGPT sucht bei Bedarf selbst; feste Schalter ändern sich zu oft
-    login_url_teile: ["/auth/login", "/log-in"]
-    login_texte: ["re:^(log in|anmelden|einloggen)$"]
-    limit_texte:
-      - "re:you've (hit|reached) (your|the) .*limit"
-      - "re:usage cap"
-      - "re:limit erreicht"
-      - "re:nutzungslimit"
-
   Gemini:
     seite: gemini.google.com
     neuer_chat_url: https://gemini.google.com/app
@@ -270,6 +236,14 @@ oddsportal:
     - rolle: button
       name: "re:^(reject all|alle ablehnen|ablehnen|i decline)$"
 
+kicker:
+  ligen:
+    "1. Bundesliga": bundesliga
+    "2. Bundesliga": 2-bundesliga
+  spiele: '.kick__v100-gameList__gameRow script[type="application/ld+json"]'
+  mannschaft: '.kick__lineup-text'
+  offizielle_mannschaft: 'main .kick__lineup-field__field-half'
+
 fotmob:
   seite: fotmob.com
   basis_url: https://www.fotmob.com
@@ -279,8 +253,8 @@ fotmob:
   liga_url: "https://www.fotmob.com/leagues/{id}/fixtures/{slug}"
   tabelle_url: "https://www.fotmob.com/leagues/{id}/table/{slug}"
   spiel_url: "https://www.fotmob.com/match/{id}"
-  # lineupType-Werte, die NICHT offiziell sind
-  vorlaeufige_aufstellungstypen: ["predicted", "prediction", "probable", ""]
+  # Bestätigte Startelf für dieses Spiel. FotMob liefert auch predicted und lastStarting11.
+  offizielle_aufstellungstypen: ["standard"]
 
 # Allgemeine Sicherheitsmuster (Abschnitt 7.3 / 9.1). Gelten auf jeder Seite,
 # auf der die App etwas tut.

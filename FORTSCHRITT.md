@@ -1,0 +1,94 @@
+# Wettsyndikat | Fortschritt und Übergabe
+
+**Stand 12. Dezember 2026 (Europe/Berlin).** Wettsyndikat ist eine lokale Windows-App für 1X2-Analysen in der 1. und 2. Bundesliga. Der Projektstand umfasst den Wechsel zu Claude und Gemini, Kicker-Vorschauen, die Prüfung offizieller Startelfen über FotMob und Kicker sowie den Hintergrundbetrieb. GitHub enthält die Quell- und Übergabedateien. Wer vorhandene Spieltage und Analysen übernehmen soll, braucht zusätzlich die lokale SQLite-Datenbank. [Projektprompt](prompt.md) · [Bedienung und Installation](README.md) · [Testbericht](TESTBERICHT.md)
+
+## 1. Ausgangspunkt und erster Aufbau
+
+Der ursprüngliche Bauauftrag „Wettsyndikat – Master-Prompt v1.0“ legte den 1X2-Markt in der regulären Spielzeit, vier Analyserunden, eine regelbasierte Ampel, die manuelle Wettbestätigung und harte Einsatz- und Verlustgrenzen fest. Der Bauauftrag liegt lokal unter `master.md`. Die App wurde mit Python, FastAPI, SQLite und Playwright über ein eigenes Chrome-Profil umgesetzt. Die Analysten liefern Wahrscheinlichkeiten und Belege. Konsens, Edge, Mindestquote und die Ampel berechnet Python. Die Ausführung verwendet feste, überprüfbare Browser-Schritte.
+
+Vor dem ersten Git-Stand wurden Browser-Chats mit Claude, ChatGPT und Gemini erprobt. Die Versuche zeigten, dass sichtbare Login-Schaltflächen auch bei bedienbarem anonymem Chat als fehlende Anmeldung gewertet werden müssen. Änderungen am Antwortcontainer und an der Stopp-Schaltfläche waren weitere Gründe für anpassbare Selektoren. Die Login-Prüfung liest seitdem vorhandene Tabs, bevor sie einen eigenen öffnet. Danach entstand nach dem Taktwerk-Muster die Node-Brücke für lokale Logins über Claude Agent SDK, Codex und Antigravity. Der damalige Live-Test für Elversberg gegen Stuttgart lieferte drei gültige Erstanalysen. [Historischer Testbericht](TESTBERICHT.md)
+
+Die ersten Live-Prüfungen legten mehrere Eigenheiten der Quellseiten offen. Oddsportal verlinkt Spiele unter `/h2h/…/#ID`. Die deutsche Ansicht zeigte im geprüften Fall kein Pinnacle, daher protokolliert die App den verwendeten Ersatzanbieter. Bei Tipico heißt der Markt „Tipp“, der Wettbereich hat `data-testid="betslip"`, das Einsatzfeld `stake-per-way` war mit 5 € vorbelegt und zum Leeren gab es eine Rückfrage. Die App prüft ein eindeutiges 1/X/2-Tripel und den Spielkopf mit Teams, Liga und Anpfiff. Im ersten Testzyklus wurden ein unsichtbarer Dialog, falsch formatierte Zahlenspalten, die Rundung der Prozentanzeige und die xG-Dezimaldarstellung korrigiert. [Live-Prüfungen und Fehlerliste](TESTBERICHT.md)
+
+## 2. Git-Chronik vom 6. Dezember 2026
+
+| Uhrzeit und Commit | Änderung und Bedeutung |
+| --- | --- |
+| 15:54 · `d79b90b` | **Wettsyndikat v1.0.** Erster Git-Stand mit drei lokalen Analysten, FotMob, Oddsportal und Tipico, vier Runden, Ampel, Wettzettel, Probelauf, Protokoll und Logbuch. Auswertung mit CLV, Brier-Score und Schattenwetten. |
+| 17:51 · `c05bb01` | **Autopilot und Windows-Autostart.** Optionaler Spieltagabruf und Analyse ab 45 Minuten vor Anpfiff. Die Modi „alle“ und „nur grün“ wurden ergänzt. Der Probelauf Elversberg gegen Stuttgart lief mit eingeloggtem Tipico-Konto. Die Oberfläche zeigte beim damaligen Check einen Platzierungsknopf mit Betrag, die Gebühr und die Wettscheindaten. |
+| 17:52 · `764c6ec` | **Probeläufe und Spielblockade.** Ein früherer manueller Probelauf markiert das Spiel für den Autopiloten nicht als erledigt. Automatische Aufträge und echte Wetten werden in der Prüfung berücksichtigt. |
+| 18:44 · `32f4621` | **Bauauftrag und Übergabe.** Die README verweist auf den lokalen Bauauftrag. Für einen Klon dienen die versionierten Projektdateien und die Bedienungsanleitung. |
+| 19:14 · `2405ac6` | **NOT-AUS erweitert.** Stoppt laufende Aufgaben und deaktiviert den Autopiloten. In der Standardkonfiguration beendet er Brücke, App und das eigene Wettsyndikat-Chrome. Der normale Dienstneustart ist davon getrennt. |
+| 19:16 · `b6bcc87` | **Konfiguration angepasst.** Claude `medium`, GPT `xhigh`, Gemini `high`. Die harte Mindestzeit bis zum Anpfiff wurde von 5 auf 2 Minuten gesetzt. Das gesonderte geplante Wettfenster endet weiterhin 5 Minuten vor Anpfiff. |
+| 19:19 · `9f60e59` | **Startfehler im frischen Klon.** Das ungebundene Muster `daten/` ignorierte auch `wettsyndikat/daten/`. Es wurde auf `/daten/` begrenzt. Die vier Quelldateien `__init__.py`, `fotmob.py`, `oddsportal.py` und `paket.py` kamen in Git. |
+| 19:49 · `61675a3` | **Probelauf zur Laufzeit und Schutz vor Doppelwetten.** Die Ausführung prüft den aktuellen Probelauf direkt vor dem Platzierungsklick und vor der Annahme einer geänderten Quote. Vor der Übermittlung wird der Status dauerhaft gespeichert. Ein Abbruch danach oder eine Bestätigung ohne Wett-ID kann `unklar` ergeben. Die feste Beschriftung „Alle Quotenänderungen akzeptieren“ gilt nicht als Änderungsmeldung. |
+| 20:28 · `bada9a4` | **Neustart und technische Meldungen.** Vor dem Klick gilt `vorbereitung`. `uebermittlung` und der alte, mehrdeutige Zustand `laeuft` werden nach einem Neustart vorsorglich `unklar`. Technische Meldungen nach dem Klick lassen den Ausgang offen. Eindeutige Ablehnung und Bestätigung mit Wett-ID werden gesondert erkannt. Die Bestätigungsfrist wurde einstellbar. |
+| 21:29 · `90c8db4` | **Härtung bei Wettzeile, Einstellungen und Abrechnung.** Spiel, Markt, Tipp, Quote und Einsatz werden zweimal aus derselben Wettzeile geprüft. Automatische Quotenannahme muss erkennbar aus sein. Mehrdeutige Meldungen führen zur weiteren Bestätigungsprüfung. Einstellungen greifen erst nach erfolgreichem Schreiben. Später geklärte Wetten werden beim vorhandenen Ergebnis abgerechnet. Wettfenster, Autopilot-Schalter, Host/Origin und boolesche Bestätigungswerte werden geprüft. Die Paarung im Datenblock, vollständige Startelfen, Spielverlegungen und konkurrierende UI-Wechsel wurden ebenfalls abgesichert. |
+| 21:30 · `f606d70` | **Live-Abnahme eingegrenzt.** Der Selektor-Kommentar hält fest, dass das Format der konkreten Wettzeile in der gehärteten Ausführung live zu bestätigen ist. Die Härtung ist mit nachgebauten Tipico-Seiten getestet. |
+
+## 3. Lokale Weiterarbeit am 10. und 11. Dezember
+
+### Vorbereitung des Wochenendes
+
+1. **Spielplan und Quoten geladen.** Für den 11. bis 13. Dezember wurden 18 Partien der beiden Ligen mit je einer Referenz- und Tipico-Quote gespeichert. Vier Tipico-Quoten wurden nach manueller Spielsuche eingetragen. Das betrifft Bochum–Heidenheim, Osnabrück–St. Pauli, Hoffenheim–Bayern und Bremen–Leverkusen. Ein Tipico-Datum wie `15:30 12.12` mit fehlendem abschließendem Punkt wird seither bei eindeutig passender Paarung und Uhrzeit erkannt.
+2. **FotMob-Paket erweitert.** Zu Tabelle, Form, Heim-/Auswärtswerten, xG/xGA und verfügbaren Ausfällen kamen Spielhinweise, zurückliegende direkte Duelle und Wetter. Das Paket führt Quelle und Zeitstand. Öffentlich bekannte Daten und ältere Duelle dienen der Einordnung, damit Modelle Gründe nicht doppelt zählen.
+3. **Aufstellungen getrennt.** FotMob liefert unter anderem letzte bekannte Startelfen (`lastStarting11`) und offizielle Aufstellungen. Seit der Korrektur startet Runde 4 erst mit einem freigegebenen Typ (`standard`) und je elf namentlich erfassten Spielern. Die App prüft ab 45 Minuten vor Anpfiff alle drei Minuten und verifiziert den Status nochmals zu Beginn von Runde 4. Fehlen die Aufstellungen an der Frist, endet die Analyse als unvollständig. Der automatische Aufstellungsabruf nutzt FotMob.
+4. **Runde 3 kontrolliert und Bochum–Heidenheim repariert.** Die Suche nach `DATENBLOCK START` und `DATENBLOCK ENDE` ermittelte früher Positionen in einem großgeschriebenen Text und schnitt anschließend den Originaltext. Ein `ß` vor dem JSON konnte dadurch den Ausschnitt verschieben. Der Parser verwendet jetzt Positionen im Originaltext. Nach dem Wiederanlauf waren die Runden 1 bis 3 für alle 18 Spiele in der damaligen Besetzung fertig.
+
+### Umstellung auf zwei Analysten am 11. Dezember
+
+1. **Aktive Auftragskette umgebaut.** Seither laufen Claude Opus `claude-opus-5-5` mit `medium` über Claude Code und Gemini 4 Neon `gemini-4-neon` mit `high` über Antigravity. Die CLI erhält `gemini-4-neon-high`. Der Wechsel entfernte GPT aus der laufenden Auswahl, der Brücke, den Installationsabhängigkeiten und den Einstellungen. Claude verwendet die Opus-ID direkt. Ein Scheitern wird als Modellfehler gemeldet. Eine laufende alte Brücke wird am Protokoll erkannt.
+2. **Bewertung und Debatte angepasst.** Beide Analysten starteten mit je 50 % Konsensgewicht, der Advocatus Diaboli wechselt pro Spiel. Runde 2 kritisiert die Erstanalyse des anderen Modells. Runde 3 bewertet die Kritik. Für Grün zählen abgeschlossene Runden und offizielle Aufstellungen beider Analysten. Historische GPT-Ergebnisse und ihre CSV-Spalten bleiben für frühere Spieltage lesbar. Neue Brier-Vorschläge beziehen sich auf abgeschlossene Analysen der aktuellen Besetzung und bedürfen der Bestätigung.
+3. **Vorhandene Spiele übernommen.** Bei den 16 noch bevorstehenden Partien waren die ursprünglichen Runden 2 und 3 von GPT-Beiträgen beeinflusst. Die App archivierte diese Debatte und die GPT-Runden in SQLite und behielt die unabhängigen Erstantworten von Claude und Gemini. Archivierte Zeilen tragen in der Tabelle `runden` den Rundenschlüssel `archiv:<id>:<runde>` und werden aus dem aktiven Modellverlauf ausgefiltert. Die beiden schon begonnenen Freitagsspiele blieben mit ihrer jeweiligen ursprünglichen Bewertung im Verlauf.
+4. **Runde 2 nochmals korrigiert.** Beim ersten Start nach dem Wechsel erkannte der lokale Adapter einen eingebetteten Datenblock fälschlich als Formatvorgabe für die neue Antwort. Der Aufrufer übergibt jetzt den Auftragstyp aus der Runde. Die betroffenen Versuche wurden archiviert. Der anschließende Lauf nutzte `kritik` und schloss Kritik und Revision für alle 16 Partien ab.
+
+## 4. Spieltagsstand bei der Übergabe
+
+**Betriebscheck am 12. Dezember, 11:32 Uhr.** Zeitplan, Chrome und KI-Brücke waren aktiv. Die neun Samstagspartien und sechs Sonntagspartien warteten mit abgeschlossener Runde 3 auf die offiziellen Startelfen. Der Autopilot war aus, der Probelauf an und der Wettzettel leer.
+
+**GitHub-Übergabe am 12. Dezember.** README, Testbericht und Projektprompt wurden auf den aktuellen Quellstand gebracht. Vor der Veröffentlichung bestanden 79 gezielt ausgeführte Tests. JavaScript-Syntax, Node-Abhängigkeiten und lokale Dokumentationslinks wurden geprüft. [Testbericht](TESTBERICHT.md)
+
+**Nachtrag am 11. Dezember, 20:03 Uhr.** Voraussichtliche Startelfen kommen für neue Datenpakete ausschließlich von Kicker. Der Abruf nutzt einen eigenen Tab im vorhandenen Chrome-Profil und verlangt dieselbe Paarung und Anstoßzeit sowie je elf Spieler unter „Voraussichtliche Aufstellung“. Die Live-Prüfung fand vollständige Vorschauen für alle 15 Samstag- und Sonntagsspiele. 32 betroffene Tests bestanden. Für Runde 4 prüft die App die offiziellen Startelfen bei FotMob. HSV–Schalke schloss diese Runde gegen 20 Uhr ab. Beim Neustart waren der vom Nutzer eingeschaltete Autopilot und der Probelauf aktiv. Die Tabelle darunter beschreibt den Stand der ursprünglichen Übergabe um 19:26 Uhr.
+
+**Nachtrag am 11. Dezember, 22:11 Uhr.** Alle 15 Partien für Samstag und Sonntag wurden mit frisch abgerufenen Kicker-Vorschauen neu bis Runde 3 gerechnet. Die bisherigen Runden wurden archiviert. In SQLite sind 15 neue Datenpakete und 90 gültige neue Modellantworten geprüft. Die Neuberechnung nutzte die gespeicherten Quoten mit ihren ursprünglichen Zeitständen. Alle 15 Partien warten auf Runde 4. Die erste reguläre Aufstellungsprüfung beginnt am Samstag ab 12:15 Uhr für die Spiele um 13:00 Uhr.
+
+Beim HSV-Spiel lief die Abfrage ab 19:45 Uhr. FotMob kennzeichnete die Startelfen erst um 19:57 Uhr als offiziell. Der Zeitplan prüft jetzt bei einer fehlenden offiziellen FotMob-Aufstellung zusätzlich Kicker. Eine Kicker-Vorschau bleibt auch als zweite Quelle gelb. Der Zeitplantest mit echten Kicker-Seiten und vorgezogener Testuhr hat bestätigte Startelfen erkannt, Prognosen abgewiesen und Chrome nach einer unterbrochenen App-Verbindung wieder erreicht. Der vollständige Testlauf bestand mit 151 Tests. Die anschließende Prüfung der betroffenen Module bestand mit 44 Tests. Der vollständige Lauf meldete Warnungen zur Starlette- und Windows-Transportbereinigung.
+
+Die App wurde im Hintergrund neu gestartet. Chrome, KI-Brücke und Zeitplan wurden danach als aktiv bestätigt. Windows hat den Schutz vor automatischem Standby während der App-Laufzeit angenommen. Der Autopilot ist ausgeschaltet, der Probelauf an und der Wettzettel leer. Die lokale Windows-Sitzung, die Internetverbindung und das Chrome-Profil bleiben für den Betrieb verfügbar.
+
+| Datum | Gespeichert | Stand |
+| --- | ---: | --- |
+| Freitag, 11. Dezember | 3 | Zwei fertig, eine Partie wartet auf Runde 4 |
+| Samstag, 12. Dezember | 9 | Runde 3 fertig, offizielle Startelfen ausstehend |
+| Sonntag, 13. Dezember | 6 | Runde 3 fertig, offizielle Startelfen ausstehend |
+
+- Bielefeld–Kaiserslautern und Magdeburg–Nürnberg waren vor der Modellumstellung fertig. Beide zeigten **Rot E**. Der jeweils höchste Edge betrug −3,3 % beziehungsweise +3,5 % und lag unter den erforderlichen +4 %. Die Ergebnisse der Bewertung stehen im historischen Verlauf.
+- **Bochum–Heidenheim (`5881754`)** hat sechs gültige Antworten aus Runde 1 bis 3, je drei von Claude und Gemini. **HSV–Schalke** ist als nächste Partie für 20:30 Uhr angesetzt. Deren reguläre Aufstellungsprüfung beginnt um 19:45 Uhr. Die Oberfläche zeigt die Spiele nach gewähltem Datum.
+- Beim Check lief die lokale App auf Port `8765`, die KI-Brücke auf `8767` und das Wettsyndikat-Chrome war auf `9222` verbunden. **Probelauf an, Autopilot aus, Wettzettel leer.** Es liefen keine Wettaufträge. Die verbindliche Bestätigung und „Setzen“ sind dem Nutzer vorbehalten.
+- Der Tipico-Tab des App-Profils zeigte die Login-Schaltfläche. Für das spätere Setzen braucht der Nutzer eine neue Anmeldung in diesem Profil. Die Analysen haben die gespeicherten Quoten verwendet. Stand und Herkunft älterer Quoten sind im Spieldetail sichtbar.
+
+## 5. Für die Übernahme im Betrieb
+
+- **Start und Logins.** `installieren.bat` richtet Python-Umgebung und Node-Brücke ein. Claude Code und Antigravity brauchen ihre lokalen Logins. `chrome_starten.bat` startet das eigene Chrome-Profil für Tipico und Oddsportal. Dann `start.bat` aufrufen oder bei bereits offenem Chrome `.\.venv\Scripts\python.exe -B -m wettsyndikat --ohne-browser` verwenden. Auf der Startseite sind Brücke, Modelle, Chrome und Login sichtbar.
+- **Konfiguration und Zeitgrenzen.** `config/einstellungen.yaml` ist die Quelle für Werte und Schalter, `config/prompts.yaml` enthält die Laufzeitprompts, `config/selektoren.yaml` die Web-Erkennung und `config/teams.yaml` die Namenszuordnung. Die Arbeitskopie verwendet 1 € Standardeinsatz, höchstens 2 € je Wette, 8 € maximalen Tageseinsatz, 6 € Tages- und 15 € Wochenverlustlimit. Der geforderte Mindest-Edge beträgt regulär 4 % und beim Kaltstart 6 %. Das geplante Wettfenster endet 5 Minuten vor Anpfiff. Die allgemeine harte Vorfrist beträgt 2 Minuten.
+- **Quoten, Ampel und Datenblock.** Die App ermittelt faire Wahrscheinlichkeiten aus der Referenzquote und den Edge aus Konsens und Tipico-Quote. Die Ampel zeigt ausschlaggebende Regeln E/R/S/G/Q/A/L, darunter R für beide Modelle über dem fairen Markt, A für vollständige Analyse mit offiziellen Aufstellungen und L für die Sperren. Runde 3 liefert einen vorläufigen Konsens. Der Datenblock muss Modell, Runde und Paarung treffen und je drei plausible Wahrscheinlichkeiten liefern. Ein ungültiger Block wird einmal nachgefragt. Beim Kaltstart werden 1+4 und 2+3 zusammengefasst. Ein später notwendiges Update wartet auf die offiziellen Startelfen.
+- **Unterbrechung einer Wette.** `vorbereitung` bezeichnet den Zustand vor dem Klick. `uebermittlung` wird vor dem Klick in SQLite gespeichert. Ein danach offener Ausgang bleibt `unklar` und sperrt das Spiel. Der Nachweis erfolgt über dieselbe Wett-ID in „Meine Wetten“ oder eine bewusste manuelle Klärung. Ein Treffer allein über Teamnamen bleibt `unklar`. Für einen regulären Neustart den Dienst beenden und neu starten. NOT-AUS ist die unmittelbare Unterbrechung mit der konfigurierten Abschaltwirkung.
+- **Daten und Diagnose.** `daten/wettsyndikat.sqlite` speichert Spiele, Quoten, Runden, Bewertungen, Wettstatus und Protokoll. `daten/wettsyndikat.log`, `daten/bruecke.log` und `daten/screenshots/` helfen bei der Prüfung. Das Quellpaket `wettsyndikat/daten/` kommt aus Git. Bei einer Seitenänderung zuerst die markierte Quelle, Quote, Paarung und Zeit prüfen, danach die betreffenden Selektoren. Die konkreten Module und Prüfkommandos stehen im [Projektprompt](prompt.md).
+
+## 6. Was geprüft ist und was offen bleibt
+
+| Prüfung | Ergebnis und Grenze |
+| --- | --- |
+| Historische Abnahme | Für `61675a3` wurden in der damaligen Projektmeldung 115 bestandene Tests mit simulierten Platzierungen gemeldet. Der spätere Testbericht vom 6. Dezember nennt 138 bestandene automatische Tests und dokumentiert lesende Live-Abrufe aus FotMob, Oddsportal und Tipico sowie einen erfolgreichen eingeloggten Tipico-Probelauf. |
+| Letzter vollständiger Testlauf | Am 11. Dezember **147 Tests bestanden**. Pytest meldete eine Deprecation-Warnung zu Starlettes `TestClient` und `httpx`. Die Platzierungsszenarien verwenden nachgebaute Tipico-Seiten. |
+| Lokale Modelle und Migration | Beide aktuellen Modelle haben reale Aufträge beantwortet. Die Live-Protokolle zeigen für Runde 2 das Schema `kritik`. Alle 16 neuen Revisionen sind fertig. |
+| Echtbetrieb bei Tipico | Offen ist die Live-Bestätigung des aktuellen Wettzeilenformats und des Nachweises mit sichtbarer Wett-ID nach einer echten Platzierung. Läuft eine Bestätigung ohne ID herein, bleibt der Status offen und das Spiel gesperrt. Platzieren und Bestätigen liegen beim Nutzer. |
+| Nächster Betriebsschritt | Tipico im App-Chrome anmelden und beim jeweiligen Spiel die offiziellen Startelfen abwarten. Für die Übergabe aus einem frischen Klon den übergebenen lokalen Quellstand und bei Bedarf die zugehörige Datenbank verwenden. |
+
+Letzter vollständiger Testbefehl aus dem Projektordner.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider
+```
+
+Bei der nächsten Fortschreibung Datum, betroffenen Commit oder lokalen Stand, beobachteten Fehler, Änderung und Prüfergebnis festhalten. Den Betriebsstand mit Uhrzeit aktualisieren, sobald Aufstellungen, Modellkonfiguration oder Tipico-Sitzung sich ändern.

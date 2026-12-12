@@ -9,13 +9,14 @@ from fakes import GRUND, P, REF, TIPICO, FakeFotMob
 
 from wettsyndikat import datenblock, zeit
 from wettsyndikat.app import App
+from wettsyndikat.config import MODELLE
 from wettsyndikat.db import jetzt_utc
 
 
 def fertig_bewertet(db, sid, p=P, tipico=TIPICO):
     db.speichere_quoten(sid, "referenz", REF, anbieter="Pinnacle", quelle="oddsportal.com", anlass="analyse")
     db.speichere_quoten(sid, "tipico", tipico, anbieter="Tipico", quelle="tipico.de", anlass="analyse")
-    for m in ("Claude", "GPT", "Gemini"):
+    for m in MODELLE:
         for r in ("1", "2", "3", "4"):
             daten = None
             if r != "2":

@@ -1,7 +1,7 @@
 """Zeitpläne (Abschnitt 2, Schritte 5, 8 und 9; Abschnitt 7.2 Wettfenster).
 
-- Ab 75 Minuten vor Anpfiff alle 3 Minuten prüfen, ob FotMob die offiziellen
-  Aufstellungen zeigt; dann automatisch Runde 4 starten.
+- Ab 45 Minuten vor Anpfiff alle 3 Minuten FotMob und bei Bedarf Kicker auf
+  offizielle Aufstellungen prüfen; dann automatisch Runde 4 starten.
 - Analysen, die bis kurz vor Anpfiff nicht fertig sind: „Analyse unvollständig".
 - Wetten „im Wettfenster": warten, bis Runde 4 durch ist und die Ampel noch
   grün ist, dann zwischen WETTFENSTER setzen. Springt die Ampel vorher auf Rot,
@@ -68,14 +68,16 @@ class Zeitplan:
             bis = zeit.minuten_bis(s["anpfiff"])
             analysiert = s["analyse_status"] not in ("neu", "abgewaehlt")
 
-            # Aufstellungen prüfen (ab 75 Min. vor Anpfiff, alle 3 Minuten)
+            # Aufstellungen ab dem eingestellten Zeitpunkt prüfen
             if (analysiert and not s["aufstellungen_offiziell"] and -5 < bis <= ab_min
                     and jetzt - self._aufstellung_geprueft.get(sid, 0) >= intervall):
                 self._aufstellung_geprueft[sid] = jetzt
-                _, auf, stand = await self.app.analyse.aufstellung_lesen(s)
+                auf, stand = await self.app.analyse.offizielle_aufstellung_lesen(s)
                 if auf and auf.get("offiziell"):
                     self.db.setze_spiel(sid, aufstellungen_offiziell=1, aufstellungen_zeit=stand)
-                    self.db.protokoll("zeitplan", f"Offizielle Aufstellungen da: {s['heim']} – {s['auswaerts']}", spiel_id=sid)
+                    quelle = "Kicker" if auf.get("quelle") == "kicker.de" else "FotMob"
+                    self.db.protokoll("zeitplan", f"Offizielle Aufstellungen von {quelle}: {s['heim']} – {s['auswaerts']}",
+                                      spiel_id=sid)
                     s = self.db.spiel(sid)
 
             if (s["analyse_status"] == "warte_aufstellung" and s["aufstellungen_offiziell"]
@@ -89,7 +91,7 @@ class Zeitplan:
                     task.cancel()
                 self.db.setze_spiel(sid, analyse_status="unvollstaendig", hinweis="Analyse unvollständig: Anpfiff zu nah")
                 ampel.bewerte(self.db, self.cfg, sid)
-            if bis <= min_vor and s["kaltstart"] and s["analyse_status"] == "warte_aufstellung":
+            if bis <= min_vor and s["analyse_status"] == "warte_aufstellung":
                 self.db.setze_spiel(sid, analyse_status="unvollstaendig",
                                     hinweis="Analyse unvollständig: offizielle Aufstellungen kamen zu spät")
                 ampel.bewerte(self.db, self.cfg, sid)

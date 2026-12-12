@@ -28,7 +28,7 @@ def cfg(tmp_path) -> Konfig:
     k = Konfig(ziel)
     k.speichern({"ablauf.antwort_stabil_sek": 1, "ablauf.seiten_pause_sek": 0.3,
                  # Tests starten nie die echte KI-Brücke (eigene Tests in test_11 mit nachgebauter Brücke)
-                 "adapter.Claude": "browser", "adapter.GPT": "browser", "adapter.Gemini": "browser",
+                 "adapter.Claude": "browser", "adapter.Gemini": "browser",
                  # NOT-AUS beendet in Tests nicht den Testprozess (eigener Test in test_12)
                  "notaus.alles_schliessen": False,
                  # Tests laufen immer mit den Standardwerten des Bauauftrags – unabhängig von den eigenen Einstellungen
@@ -36,6 +36,7 @@ def cfg(tmp_path) -> Konfig:
                  "grenzen.tagesverlustlimit": 6.0, "grenzen.wochenverlustlimit": 15.0,
                  "regeln.min_edge": 0.04, "regeln.min_edge_kaltstart": 0.06, "regeln.max_streuung": 8.0,
                  "regeln.quote_min": 1.6, "regeln.quote_max": 5.0,
+                 "konsens.gewichte.Claude": 0.5, "konsens.gewichte.Gemini": 0.5,
                  "wettfenster.start_minuten_vor_anpfiff": 60, "wettfenster.ende_minuten_vor_anpfiff": 5,
                  "wettfenster.min_minuten_vor_anpfiff": 5, "probelauf": True, "wettsteuer": 0.0,
                  "autopilot.aktiv": False, "autopilot.modus": "alle", "autopilot.einsatz": 1.0,

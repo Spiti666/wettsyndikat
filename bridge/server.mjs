@@ -1,6 +1,5 @@
-// Wettsyndikat-Brücke: Python <-> KI über WebSocket (nur 127.0.0.1). Drei gleichwertige Analysten (Taktwerk-Muster):
+// Wettsyndikat-Brücke: Python <-> KI über WebSocket (nur 127.0.0.1). Zwei gleichwertige Analysten:
 // - Claude über das Claude Agent SDK mit dem lokalen Claude-Code-Login,
-// - ChatGPT über `codex exec` mit dem lokalen ChatGPT-Login (chatgpt.mjs),
 // - Gemini über die Antigravity-CLI (`agy`) mit dem lokalen Google-Login (gemini.mjs).
 // Kein API-Key. Die KI ist reiner Analyst: keine Werkzeuge, keine Dateien, keine Shell, kein MCP, keine Websuche,
 // keine Sitzungen. Jede Antwort ist JSON nach dem Schema der Aufgabe und wird hier hart geprüft.
@@ -8,7 +7,6 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { WebSocketServer } from "ws";
 import { z } from "zod";
-import { runChatGPT, loginStatus as chatgptLogin } from "./chatgpt.mjs";
 import { runGemini, loginStatus as geminiLogin } from "./gemini.mjs";
 import { schemas } from "./schemas.mjs";
 
@@ -26,13 +24,12 @@ const jsonSchemas = Object.fromEntries(
 
 const request = z.object({
   id: z.string(),
-  provider: z.enum(["claude", "chatgpt", "gemini"]),
+  provider: z.enum(["claude", "gemini"]),
   task: z.enum(Object.keys(schemas)),
   system: z.string(),
   prompt: z.string(),
-  model: z.string().optional(),
-  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
-  fallback_model: z.string().optional(),      // nur Claude: letzter Versuch nach Sicherheitsfilter-Stopps
+  model: z.string().min(1),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]),
   timeout_ms: z.number().int().positive().optional(),
 });
 
@@ -70,17 +67,16 @@ function withTimeout(req, outer) {
 }
 
 async function runTask(req, onThink, outer) {
-  if (req.provider === "chatgpt") return runCliTask(runChatGPT, req, onThink, outer);
-  if (req.provider === "gemini") return runCliTask(runGemini, req, onThink, outer);
+  if (req.provider === "gemini") return runGeminiTask(req, onThink, outer);
   return runClaudeTask(req, onThink, outer);
 }
 
-async function runCliTask(run, req, onThink, outer) {
+async function runGeminiTask(req, onThink, outer) {
   const { abort, clear } = withTimeout(req, outer);
   const t0 = Date.now();
   const think = thinkingSender(onThink);
   try {
-    const out = await run(req, jsonSchemas[req.task], (delta) => think.add(delta), abort.signal);
+    const out = await runGemini(req, jsonSchemas[req.task], (delta) => think.add(delta), abort.signal);
     think.done();
     return { data: checked(req.task, out.data), ms: Date.now() - t0, cost: null, usage: out.usage ?? null };
   } finally {
@@ -88,30 +84,7 @@ async function runCliTask(run, req, onThink, outer) {
   }
 }
 
-// Stoppt Claudes Sicherheitsfilter einen Lauf: bis zu 3 Versuche, der letzte mit dem Ersatzmodell.
-class Refused extends Error {}
-const CLAUDE_ATTEMPTS = 3;
-
 async function runClaudeTask(req, onThink, outer) {
-  for (let i = 1; ; i++) {
-    const last = i === CLAUDE_ATTEMPTS;
-    const model = last && req.fallback_model ? req.fallback_model : req.model;
-    try {
-      const out = await runClaudeOnce({ ...req, model }, onThink, outer);
-      claudeLast = { ok: true, detail: "Claude-Code-Login, geprüft beim Auftrag" };
-      return out;
-    } catch (e) {
-      const msg = String(e?.message || e);
-      if (AUTH_ERR.test(msg)) claudeLast = { ok: false, detail: msg.slice(0, 300) };
-      if (outer.aborted) throw new Error("Claude-Auftrag abgebrochen");
-      if (!(e instanceof Refused) && !/safeguards flagged|Sicherheitsfilter/i.test(msg)) throw e;
-      console.warn(`claude: Lauf ${i}/${CLAUDE_ATTEMPTS} (${model}) vom Sicherheitsfilter gestoppt (${req.task})`);
-      if (last) throw new Error(`Der Sicherheitsfilter von Claude hat die Anfrage ${CLAUDE_ATTEMPTS}-mal gestoppt.`);
-    }
-  }
-}
-
-async function runClaudeOnce(req, onThink, outer) {
   const { abort, clear } = withTimeout(req, outer);
   const t0 = Date.now();
   const think = thinkingSender(onThink);
@@ -150,15 +123,24 @@ async function runClaudeOnce(req, onThink, outer) {
       if (m.type === "result") result = m;
     }
     think.done();
-    if (refused) throw new Refused();
+    if (refused) throw new Error("Claude hat die Anfrage abgelehnt");
+    if (abort.signal.aborted) throw new Error("Claude antwortet nicht rechtzeitig oder wurde abgebrochen");
     if (!result) throw new Error("Keine Antwort von Claude");
     if (result.subtype !== "success") throw new Error(`Claude-Lauf abgebrochen: ${result.subtype}`);
     let data = result.structured_output;
     if (data === undefined && typeof result.result === "string") {
       data = JSON.parse(result.result.replace(/^```(?:json)?\s*|\s*```$/g, ""));
     }
-    return { data: checked(req.task, data), ms: Date.now() - t0, cost: result.total_cost_usd ?? null,
+    const geprueft = checked(req.task, data);
+    claudeLast = { ok: true, detail: "Claude-Code-Login, geprüft beim Auftrag" };
+    return { data: geprueft, ms: Date.now() - t0, cost: result.total_cost_usd ?? null,
              usage: result.usage ?? null };
+  } catch (e) {
+    const msg = String(e?.message || e);
+    if (AUTH_ERR.test(msg)) claudeLast = { ok: false, detail: msg.slice(0, 300) };
+    if (outer.aborted) throw new Error("Claude-Auftrag abgebrochen");
+    if (abort.signal.aborted) throw new Error("Claude antwortet nicht rechtzeitig");
+    throw e;
   } finally {
     clear();
   }
@@ -181,13 +163,17 @@ wss.on("connection", (ws, req) => {
       id = body.id ?? null;
       if (body.op === "beenden") {                     // NOT-AUS: Brücke samt laufender KI-Programme beenden
         ws.send(JSON.stringify({ id, ok: true }));
-        for (const c of wss.clients) c.terminate();      // offene Aufträge abbrechen (beendet codex/agy/Claude)
+        for (const c of wss.clients) c.terminate();      // offene Aufträge und ihre Kindprozesse abbrechen
         setTimeout(() => process.exit(0), 300);
         return;
       }
+      if (body.op === "version") {
+        ws.send(JSON.stringify({ id, ok: true, version: 2 }));
+        return;
+      }
       if (body.op === "status") {
-        const [chatgpt, gemini] = await Promise.all([chatgptLogin(), geminiLogin()]);
-        ws.send(JSON.stringify({ id, ok: true, status: { claude: claudeLast, chatgpt, gemini } }));
+        const gemini = await geminiLogin();
+        ws.send(JSON.stringify({ id, ok: true, status: { claude: claudeLast, gemini } }));
         return;
       }
       const msg = request.parse(body);

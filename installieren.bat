@@ -32,7 +32,7 @@ echo Installiere die benoetigten Python-Pakete (dauert ein bis zwei Minuten) ...
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt || (echo Fehler bei der Installation. & pause & exit /b 1)
 
 echo.
-echo Richte die KI-Bruecke ein (Claude, ChatGPT, Gemini ueber lokale Logins) ...
+echo Richte die KI-Bruecke ein (Claude und Gemini ueber lokale Logins) ...
 where node >nul 2>nul
 if errorlevel 1 (
   echo Node.js wurde nicht gefunden. Bitte Node.js LTS von https://nodejs.org installieren
@@ -47,7 +47,7 @@ popd
 echo.
 echo ============================================================
 echo   Fertig! Naechste Schritte:
-echo   1. Einmalig anmelden: Claude Code, ChatGPT (Codex) und
+echo   1. Einmalig anmelden: Claude Code und
 echo      Antigravity (Google) - siehe README, Abschnitt 3
 echo   2. chrome_starten.bat doppelklicken und einmalig bei tipico.de einloggen
 echo   3. start.bat doppelklicken

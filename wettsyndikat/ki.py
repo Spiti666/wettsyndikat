@@ -1,12 +1,12 @@
 """KI-Anbindung über die lokale Node-Brücke (Taktwerk-Muster).
 
-Claude (Claude Agent SDK, Claude-Code-Login), ChatGPT (Codex, ChatGPT-Login) und Gemini (Antigravity-CLI,
+Claude (Claude Agent SDK, Claude-Code-Login) und Gemini (Antigravity-CLI,
 Google-Login) laufen als reine Analysten ohne Werkzeuge und ohne API-Key. Python spricht per WebSocket mit der
 Brücke (nur 127.0.0.1), bekommt den Denktext live und am Ende schema-geprüftes JSON.
 
 Zeitlimits sind gestaffelt: Die Brücke bricht nach ``timeout_ms`` ab und meldet einen klaren Fehler, Python
 wartet etwas länger. Wird die Python-Aufgabe abgebrochen (NOT-AUS), schließt sich die Verbindung und die Brücke
-beendet den Kindprozess (codex/agy/Claude) sofort.
+beendet den Kindprozess des Analysten sofort.
 """
 from __future__ import annotations
 
@@ -26,8 +26,9 @@ from .config import DATEN_DIR, PROJEKT, Konfig
 log = logging.getLogger(__name__)
 
 BRIDGE_DIR = PROJEKT / "bridge"
-ANBIETER = {"Claude": "claude", "GPT": "chatgpt", "Gemini": "gemini"}
-LOGIN_NAME = {"claude": "Claude-Code-Login", "chatgpt": "ChatGPT-Login (Codex)", "gemini": "Google-Login (Antigravity-CLI)"}
+ANBIETER = {"Claude": "claude", "Gemini": "gemini"}
+LOGIN_NAME = {"claude": "Claude-Code-Login", "gemini": "Google-Login (Antigravity-CLI)"}
+PROTOKOLL_VERSION = 2
 _API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
              "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS")
 
@@ -62,7 +63,15 @@ class Bruecke:
         async with self._lock:
             if self._proc is not None and self._proc.poll() is None and await self.laeuft():
                 return
-            if await self.laeuft():          # läuft bereits (z. B. von einem früheren Start)
+            if await self.laeuft():
+                try:
+                    async with connect(self.url, open_timeout=2, close_timeout=0.5) as ws:
+                        await ws.send(json.dumps({"op": "version"}))
+                        version = json.loads(await asyncio.wait_for(ws.recv(), timeout=2)).get("version")
+                except Exception:  # noqa: BLE001
+                    version = None
+                if version != PROTOKOLL_VERSION:
+                    raise KIFehler("Auf dem KI-Port läuft eine alte oder fremde Brücke – beenden und App neu starten")
                 return
             node = shutil.which("node")
             if not node:
@@ -75,7 +84,7 @@ class Bruecke:
             logdatei = open(DATEN_DIR / "bruecke.log", "a", encoding="utf-8")
             extra: dict = {}
             if os.name == "nt":
-                # Eigene, verdeckte Konsole: codex.exe/agy.exe erben sie und öffnen keine aufblitzenden Fenster.
+                # Eigene, verdeckte Konsole für die lokale KI-Brücke und ihre Kindprozesse.
                 si = subprocess.STARTUPINFO()
                 si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 si.wShowWindow = 0                      # SW_HIDE
@@ -109,11 +118,10 @@ class Bruecke:
 
     async def status(self) -> dict:
         """Brücke + Login je Anbieter (keine Fenster, keine Tabs)."""
-        if not await self.laeuft():
-            try:
-                await self.starten()
-            except KIFehler as ex:
-                return {"laeuft": False, "fehler": str(ex), "anbieter": {}}
+        try:
+            await self.starten()
+        except KIFehler as ex:
+            return {"laeuft": False, "fehler": str(ex), "anbieter": {}}
         rid = uuid.uuid4().hex
         try:
             async with connect(self.url, open_timeout=3, close_timeout=0.5) as ws:
@@ -123,21 +131,20 @@ class Bruecke:
             return {"laeuft": True, "fehler": f"Status nicht abrufbar: {ex}", "anbieter": {}}
         return {"laeuft": True, "fehler": None, "anbieter": antwort.get("status") or {}}
 
-    def modell(self, modell: str) -> tuple[str, str, str | None]:
-        """(Modell-ID, Reasoning-Stufe, Ersatzmodell) für Claude/GPT/Gemini aus den Einstellungen."""
-        return (str(self.cfg.e(f"ki.{modell}.modell")), str(self.cfg.e(f"ki.{modell}.effort", "medium")),
-                self.cfg.e(f"ki.{modell}.ersatzmodell") or None)
+    def modell(self, modell: str) -> tuple[str, str]:
+        """Modell-ID und Reasoning-Stufe aus den Einstellungen."""
+        return str(self.cfg.e(f"ki.{modell}.modell")), str(self.cfg.e(f"ki.{modell}.effort", "medium"))
 
     async def auftrag(self, modell: str, task: str, system: str, prompt: str, *, timeout_s: float,
                       on_think: Callable[[str], None] | None = None) -> dict:
-        """Ein Auftrag an Claude/GPT/Gemini. Liefert das schema-geprüfte JSON (dict)."""
+        """Ein Auftrag an Claude oder Gemini. Liefert das schema-geprüfte JSON (dict)."""
+        if modell not in ANBIETER:
+            raise KIFehler(f"Unbekannter Analyst: {modell}")
         await self.starten()
-        mdl, effort, ersatz = self.modell(modell)
+        mdl, effort = self.modell(modell)
         rid = uuid.uuid4().hex
         msg = {"id": rid, "provider": ANBIETER[modell], "task": task, "system": system, "prompt": prompt,
                "model": mdl, "effort": effort, "timeout_ms": int(timeout_s * 1000)}
-        if ersatz and modell == "Claude":
-            msg["fallback_model"] = ersatz
         try:
             async with connect(self.url, open_timeout=5, max_size=20 * 2**20, close_timeout=1) as ws:
                 await ws.send(json.dumps(msg))

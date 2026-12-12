@@ -19,8 +19,8 @@ if not exist "%CHROME%" (
 
 set "SEITEN=about:blank"
 if not exist "%PROFIL%" (
-  echo Erster Start: Es oeffnen sich die vier Seiten zum Einloggen.
-  set "SEITEN=https://claude.ai https://chatgpt.com https://gemini.google.com https://sports.tipico.de/de/"
+  echo Erster Start: Es oeffnen sich die Seiten zum Einloggen.
+  set "SEITEN=https://claude.ai https://gemini.google.com https://sports.tipico.de/de/"
 )
 
 echo Starte Chrome fuer das Wettsyndikat (Fernsteuerung nur lokal, Port 9222) ...
