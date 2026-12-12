@@ -10,6 +10,7 @@ import io
 import json
 from datetime import date, timedelta
 
+from . import kombibuch, tipps
 from . import rechnung as R
 from . import zeit
 from .config import MODELLE, Konfig
@@ -106,6 +107,9 @@ def logbuch(db: DB, *, von: str | None = None, bis: str | None = None) -> list[d
             "ergebnis": s["ergebnis"],
             "endstand": f"{s['tore_heim']}:{s['tore_auswaerts']}" if s["tore_heim"] is not None else None,
             "gewinn": wette["gewinn"] if wette else None,
+            "modell": (bd.get("modell") or {}).get("p"),
+            "fair": bd.get("fair"),
+            "prognose": bd.get("prognose") or tipps.prognose(bd),
         })
     return eintraege
 
@@ -266,7 +270,107 @@ def auswertung(db: DB, cfg: Konfig, *, von: str | None = None, bis: str | None =
         "wetten_gesamt": alle_echten,
         "hinweis": hinweis,
         "gewichte_vorschlag": aktueller_gewichte_vorschlag(db),
+        "tipps": tipp_auswertung(eintraege),
+        "rangliste": rangliste(eintraege),
+        "modell_gewicht": modell_gewicht_lernen(db, cfg, logbuch(db)),
+        "papier_kombis": kombibuch.bilanz(db, von=von, bis=bis),
     }
+
+
+def tipp_auswertung(eintraege: list[dict]) -> dict:
+    """Trefferquote der Prognose-Tipps je Stufe – trifft „stark“ wirklich etwa 60 %?"""
+    stufen = {s: {"stufe": s, "anzahl": 0, "getroffen": 0, "p_summe": 0.0, "mit_quote": 0, "gewinn_1e": 0.0}
+              for _, s in tipps.STUFEN}
+    brier_werte, dc = [], {"anzahl": 0, "getroffen": 0}
+    for e in eintraege:
+        pg, erg = e.get("prognose"), e.get("ergebnis")
+        if not pg or erg not in R.AUSGAENGE:
+            continue
+        g = stufen[pg["stufe"]]
+        g["anzahl"] += 1
+        treffer = pg["tipp"] == erg
+        g["getroffen"] += 1 if treffer else 0
+        g["p_summe"] += float(pg["wahrscheinlichkeit"])
+        if pg.get("quote"):
+            g["mit_quote"] += 1
+            g["gewinn_1e"] += (float(pg["quote"]) - 1.0) if treffer else -1.0
+        b = _brier_aus(pg.get("verteilung"), erg, False)
+        if b is not None:
+            brier_werte.append(b)
+        if pg.get("ausweich"):
+            dc["anzahl"] += 1
+            dc["getroffen"] += 1 if erg in pg["ausweich"]["tipp"] else 0
+    zeilen = []
+    for g in stufen.values():
+        n = g["anzahl"]
+        zeilen.append({"stufe": g["stufe"], "anzahl": n, "getroffen": g["getroffen"],
+                       "trefferquote": g["getroffen"] / n if n else None,
+                       "erwartet": g["p_summe"] / n if n else None,
+                       "gewinn_1e": round(g["gewinn_1e"], 2), "mit_quote": g["mit_quote"],
+                       "rendite": g["gewinn_1e"] / g["mit_quote"] if g["mit_quote"] else None})
+    alle = sum(z["anzahl"] for z in zeilen)
+    return {"stufen": zeilen, "anzahl": alle,
+            "trefferquote": (sum(z["getroffen"] for z in zeilen) / alle) if alle else None,
+            "gewinn_1e": round(sum(z["gewinn_1e"] for z in zeilen), 2),
+            "brier": R.mittel(brier_werte),
+            "doppelte_chance": {**dc, "trefferquote": dc["getroffen"] / dc["anzahl"] if dc["anzahl"] else None}}
+
+
+def rangliste(eintraege: list[dict]) -> list[dict]:
+    """Claude, Gemini, Statistikmodell, Markt, Konsens und Prognose im Vergleich (Brier: kleiner = besser)."""
+    quellen: dict[str, list[tuple[dict, bool]]] = {}
+    for e in eintraege:
+        erg = e.get("ergebnis")
+        if erg not in R.AUSGAENGE:
+            continue
+        kandidaten = {m: (e["modelle_letzte"].get(m), True) for m in MODELLE}
+        kandidaten.update({"Statistikmodell": (e.get("modell"), False), "Markt (fair)": (e.get("fair"), False),
+                           "Konsens": (e.get("konsens"), False),
+                           "Prognose-Tipp": ((e.get("prognose") or {}).get("verteilung"), False)})
+        for name, (p, prozent) in kandidaten.items():
+            if p:
+                quellen.setdefault(name, []).append((p, prozent, erg))
+    aus = []
+    for name, werte in quellen.items():
+        briers, treffer = [], 0
+        for p, prozent, erg in werte:
+            b = _brier_aus(p, erg, prozent)
+            if b is None:
+                continue
+            briers.append(b)
+            treffer += 1 if max(R.AUSGAENGE, key=lambda a: float(p[a])) == erg else 0
+        if briers:
+            aus.append({"name": name, "spiele": len(briers), "brier": R.mittel(briers),
+                        "trefferquote": treffer / len(briers)})
+    aus.sort(key=lambda z: z["brier"])
+    for i, z in enumerate(aus, 1):
+        z["platz"] = i
+    return aus
+
+
+def modell_gewicht_lernen(db: DB, cfg: Konfig, eintraege: list[dict] | None = None) -> dict:
+    """Gewicht des Statistikmodells im Prognose-Tipp nach Leistung (1/Brier gegen den Konsens).
+
+    Erst ab ``tipps.min_spiele_modell_gewicht`` Spielen; begrenzt auf 10–50 %. Davor gilt der Standard."""
+    eintraege = eintraege if eintraege is not None else logbuch(db)
+    paare = []
+    for e in eintraege:
+        if e.get("ergebnis") in R.AUSGAENGE and e.get("modell") and e.get("konsens"):
+            bm = _brier_aus(e["modell"], e["ergebnis"], False)
+            bk = _brier_aus(e["konsens"], e["ergebnis"], False)
+            if bm is not None and bk is not None:
+                paare.append((bm, bk))
+    standard = float(cfg.e("tipps.modell_gewicht", 0.25) or 0.0)
+    mindest = int(cfg.e("tipps.min_spiele_modell_gewicht", 20) or 20)
+    if len(paare) < mindest:
+        db.setze_zustand("tipps_modell_gewicht", None)
+        return {"gewicht": standard, "spiele": len(paare), "gelernt": False, "mindest": mindest}
+    gm = R.brier_gewichte({"modell": R.mittel(p[0] for p in paare), "konsens": R.mittel(p[1] for p in paare)})["modell"]
+    w = round(min(0.5, max(0.1, gm)), 3)
+    wert = {"gewicht": w, "spiele": len(paare), "gelernt": True, "mindest": mindest,
+            "datum": zeit.heute_lokal().isoformat()}
+    db.setze_zustand("tipps_modell_gewicht", wert)
+    return wert
 
 
 def aktueller_gewichte_vorschlag(db: DB) -> dict | None:

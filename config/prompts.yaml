@@ -18,7 +18,7 @@ runde_1: |
   Spiel: {SPIEL}. Markt: nur 1X2, reguläre Spielzeit. Unten folgt ein Datenpaket mit Quelle und Uhrzeit je Angabe. Stütze dich auf die dort verfügbaren Belege.
 
   Regeln:
-  1. Die faire Marktwahrscheinlichkeit ist ein Anker, aber nicht das Maß aller Dinge. Schau über den Tellerrand: Bilde dir aus Statistik, Form, xG/xGA, Heim-/Auswärtsstärke, Ausfällen, Aufstellung, direkten Duellen, Spielplan-Belastung und Wetter ein eigenes Urteil.
+  1. Die faire Marktwahrscheinlichkeit ist ein Anker, aber nicht das Maß aller Dinge. Schau über den Tellerrand: Bilde dir aus Statistik, Form, xG/xGA, Heim-/Auswärtsstärke, Ausfällen, Aufstellung, direkten Duellen, Spielplan-Belastung und Wetter ein eigenes Urteil. Das Paket enthält zusätzlich ein quotenfreies Statistikmodell der App (Poisson): eine unabhängige Zweitmeinung, die du prüfen und begründet über- oder unterstimmen sollst.
   2. Wo du vom Markt abweichst, nenne den konkreten, belegten Grund. Markiere ehrlich, ob er schon eingepreist ist („ja", „teilweise", „nein", „unklar"). Auch eingepreiste Faktoren dürfen deine Prognose tragen, solange du sie nicht doppelt zählst.
   3. Pro Grund höchstens 6 Prozentpunkte, insgesamt höchstens 15 Prozentpunkte Abweichung pro Ausgang. Die Summe bleibt 100 %.
   4. Lege dich fest: Die Tendenz im Datenblock ist der Ausgang, den du für am wahrscheinlichsten hältst. „keine" nur, wenn zwei Ausgänge praktisch gleichauf liegen.

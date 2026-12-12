@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .. import modell as M
 from .. import rechnung as R
 from .. import zeit
 
@@ -149,6 +150,10 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
     else:
         z.append(f"[Tabelle, Bilanz, Form, xG] {NF}")
     z.append("")
+    tormodell = M.berechne(tabelle, hid, gid) if tabelle else None
+    if tormodell:
+        z += M.text(tormodell, heim, gast)
+        z.append("")
 
     sq = f"Quelle: fotmob.com, Stand {_uhr(spielseite_zeit)}"
     kontext = _fotmob_kontext(spielseite or {}, spiel, {hid: heim, gid: gast} if hid and gid else {})
@@ -186,7 +191,7 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
     daten: dict[str, Any] = {
         "referenz": referenz, "tipico": tipico, "fair": fair,
         "aufstellung": aufstellung, "tabelle_zeit": tabelle_zeit, "spielseite_zeit": spielseite_zeit,
-        "fotmob_kontext": kontext,
+        "fotmob_kontext": kontext, "modell": tormodell,
     }
     return "\n".join(z), daten
 

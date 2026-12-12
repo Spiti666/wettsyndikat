@@ -8,7 +8,7 @@ from datetime import date
 
 import httpx
 
-from . import ampel, auswertung, tipps, zeit
+from . import ampel, auswertung, kombibuch, tipps, zeit
 from . import rechnung as R
 from .adapter import AdapterFehler, erzeuge_adapter
 from . import ki
@@ -98,6 +98,7 @@ class App:
             n += self.zeitplan.abrechnen(s["spiel_id"])
         if n:
             self.db.protokoll("start", f"{n} Wette(n) nachträglich abgerechnet")
+        kombibuch.abrechnen(self.db, self.cfg.f("wettfenster.min_minuten_vor_anpfiff"))
         return n
 
     async def start(self) -> None:
@@ -295,6 +296,7 @@ class App:
         datum = datum or self.db.zustand("spieltag") or zeit.heute_lokal().isoformat()
         aus = []
         start_fenster = self.cfg.f("wettfenster.start_minuten_vor_anpfiff")
+        opts = tipps.optionen(self.db, self.cfg)
         for s in self.db.spiele_am(datum):
             b = self.db.letzte_bewertung(s["id"])
             if b is None and s["analyse_status"] != "neu":
@@ -320,7 +322,7 @@ class App:
                 "bester_tipp": d.get("bester_tipp"),
                 "bester_edge": d.get("bester_edge"),
                 "empfehlung": d.get("empfehlung"),
-                "prognose": tipps.prognose(d),
+                "prognose": tipps.prognose(d, **opts),
                 "ampel": b["ampel"] if b else ("gelb" if s["analyse_status"] != "neu" else None),
                 "code": b["code"] if b else None,
                 "grund": b["grund"] if b else ("Analyse noch nicht gestartet" if s["analyse_status"] == "neu" else None),
@@ -332,13 +334,33 @@ class App:
         datum = datum or self.db.zustand("spieltag") or zeit.heute_lokal().isoformat()
         spiele = self.spieltag(datum)
         grenze = self.cfg.f("wettfenster.min_minuten_vor_anpfiff")
+        for s in spiele:
+            pg = s.get("prognose")
+            if pg:
+                pg["trend"] = tipps.quoten_trend(
+                    self.db.alle("SELECT * FROM quoten WHERE spiel_id=? AND art='tipico' ORDER BY zeit, id", (s["id"],)),
+                    self.db.alle("SELECT * FROM quoten WHERE spiel_id=? AND art='referenz' ORDER BY zeit, id", (s["id"],)),
+                    pg["tipp"])
         offen = [s for s in spiele if s["minuten_bis_anpfiff"] > grenze]
+        vorschlaege = tipps.kombis(offen)
+        kombibuch.merken(self.db, datum, vorschlaege, grenze)
         return {
             "datum": datum,
             "spiele": spiele,
-            "kombis": tipps.kombis(offen),
+            "kombis": vorschlaege,
+            "papier_kombis": kombibuch.liste(self.db, 20),
+            "papier_bilanz": kombibuch.bilanz(self.db),
             "standardeinsatz": self.cfg.f("grenzen.standardeinsatz"),
+            "max_einsatz": self.cfg.f("grenzen.max_einsatz"),
+            "modell_gewicht": tipps.optionen(self.db, self.cfg)["modell_gewicht"],
         }
+
+    def kombis_merken(self) -> None:
+        """Zeitplan: Kombi-Vorschläge der kommenden Spieltage als Papier-Kombis mitschreiben."""
+        tage = {s["datum"] for s in self.db.alle("SELECT datum, anpfiff FROM spiele WHERE analyse_status != 'neu'")
+                if -5 < zeit.minuten_bis(s["anpfiff"]) <= 60 * 48}
+        for d in sorted(tage):
+            self.tipps(d)
 
     def auswahl_setzen(self, spiel_id: str, ausgewaehlt: bool) -> None:
         self.db.setze_spiel(spiel_id, ausgewaehlt=1 if ausgewaehlt else 0)
@@ -429,7 +451,7 @@ class App:
         if self.db.eine("SELECT id FROM wetten WHERE spiel_id=? AND status='entwurf'", (spiel_id,)):
             raise AppFehler("Dieses Spiel liegt schon auf dem Wettzettel (höchstens eine Wette pro Spiel)")
         bew = ampel.bewerte(self.db, self.cfg, spiel_id) if s["analyse_status"] != "neu" else {"ampel": None}
-        pg = tipps.prognose(bew) if prognose else None
+        pg = tipps.prognose(bew, **tipps.optionen(self.db, self.cfg)) if prognose else None
         if prognose and not pg:
             raise AppFehler("Für dieses Spiel liegt noch kein Prognose-Tipp vor")
         if bew.get("ampel") != "gruen" and not uebersteuern and not pg:
@@ -449,6 +471,11 @@ class App:
             tq = (bew.get("tipico") or {}).get("quoten") or {}
             mq = tq.get(tipp, 1.01)
         einsatz = self.cfg.f("grenzen.standardeinsatz")
+        if pg and pg.get("tipp") == tipp and pg.get("einsatz_vorschlag"):
+            try:   # Einsatzvorschlag nach Stärke – immer innerhalb der festen Grenzen
+                einsatz = pruefe_einsatz(self.cfg, float(pg["einsatz_vorschlag"]))
+            except SperreVerletzt:
+                einsatz = self.cfg.f("grenzen.standardeinsatz")
         wid = self.db.ausfuehren(
             "INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, mindestquote_empfohlen, zeitpunkt, uebersteuert,"
             " status, probelauf, erstellt) VALUES(?,?,?,?,?,?,?,?,?,?)",

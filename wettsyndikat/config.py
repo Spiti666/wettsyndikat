@@ -68,6 +68,8 @@ EDITIERBAR: dict[str, type] = {
     "autopilot.analyse_minuten_vor_anpfiff": float,
     "autopilot.mindestquote_toleranz": float,
     **{f"ki.{m}.{f}": str for m in MODELLE for f in ("modell", "effort")},
+    "tipps.modell_gewicht": float,
+    "ablauf.quoten_verlauf_intervall_min": float,
 }
 
 
@@ -230,6 +232,8 @@ class Konfig:
             raise ValueError("Quotenbereich: untere Grenze muss kleiner als obere sein")
         if float(nach("wettfenster.ende_minuten_vor_anpfiff")) >= float(nach("wettfenster.start_minuten_vor_anpfiff")):
             raise ValueError("Wettfenster: Start muss vor dem Ende liegen")
+        if "tipps.modell_gewicht" in sauber and float(sauber["tipps.modell_gewicht"]) > 0.6:
+            raise ValueError("tipps.modell_gewicht: höchstens 0,6 (das Statistikmodell ist eine Zweitmeinung)")
         if any(p.startswith("konsens.gewichte.") for p in sauber):
             summe = sum(float(nach(f"konsens.gewichte.{m}")) for m in MODELLE)
             if abs(summe - 1.0) > 0.01:

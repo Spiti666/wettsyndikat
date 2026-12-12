@@ -27,7 +27,7 @@ import unicodedata
 from typing import Any, Mapping
 
 from . import rechnung as R
-from . import zeit
+from . import tipps, zeit
 from .config import MODELLE, Konfig
 from .db import AKTIVE_STATUS, DB
 from .sperren import limit_status
@@ -348,11 +348,44 @@ def bewerte(db: DB, cfg: Konfig, spiel_id: str, *, speichern: bool = True) -> di
                      "zeit": tip_row and tip_row["zeit"]}
     if ref_row:
         bew["marge"] = R.marge(_quoten(ref_row))
+    bew["modell"] = _tormodell(db, spiel_id)
+    bew["ausfaelle"] = _ausfaelle(db, spiel_id)
+    bew["prognose"] = tipps.prognose(bew, **tipps.optionen(db, cfg))   # Stand für die Tipp-Auswertung
     if speichern:
         letzte = db.letzte_bewertung(spiel_id)
         if not letzte or _vergleich(letzte["daten"]) != _vergleich(bew):
             db.speichere_bewertung(spiel_id, bew)
     return bew
+
+
+def _paket_json(db: DB, spiel_id: str) -> dict:
+    roh = db.wert("SELECT json FROM datenpakete WHERE spiel_id=? AND art='paket' AND json IS NOT NULL "
+                  "ORDER BY id DESC LIMIT 1", (spiel_id,))
+    try:
+        d = json.loads(roh or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _tormodell(db: DB, spiel_id: str) -> dict | None:
+    """Statistikmodell aus dem letzten Datenpaket (``modell.py``)."""
+    m = _paket_json(db, spiel_id).get("modell")
+    return m if isinstance(m, dict) and m.get("p") else None
+
+
+def _ausfaelle(db: DB, spiel_id: str) -> dict | None:
+    """Verletzte und Gesperrte je Team aus dem letzten Datenpaket."""
+    auf = _paket_json(db, spiel_id).get("aufstellung")
+    if not isinstance(auf, dict):
+        return None
+    aus = {}
+    for seite in ("heim", "auswaerts"):
+        fehlend = (auf.get(seite) or {}).get("fehlend")
+        if isinstance(fehlend, list):
+            aus[seite] = [{"name": str(x.get("name", "?")), "art": str(x.get("art", ""))}
+                          for x in fehlend if isinstance(x, dict)]
+    return aus or None
 
 
 def _vergleich(b: dict) -> str:

@@ -134,6 +134,24 @@ CREATE TABLE IF NOT EXISTS protokoll (
     screenshot TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_prot_zeit ON protokoll(id);
+CREATE TABLE IF NOT EXISTS papier_kombis (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    datum TEXT NOT NULL,
+    name TEXT NOT NULL,
+    beine TEXT NOT NULL,          -- JSON: Spiele, Tipps, Quoten und Wahrscheinlichkeiten
+    gesamtquote REAL,
+    wahrscheinlichkeit REAL,
+    system_k INTEGER,             -- Systemvariante „k aus n“ (ab drei Spielen)
+    status TEXT NOT NULL DEFAULT 'offen',   -- offen | gewonnen | verloren
+    treffer INTEGER,
+    ergebnisse TEXT,
+    gewinn_voll REAL,             -- je 1 € Einsatz
+    gewinn_system REAL,
+    erstellt TEXT NOT NULL,
+    aktualisiert TEXT,
+    abgerechnet TEXT,
+    UNIQUE(datum, name)
+);
 CREATE TABLE IF NOT EXISTS zustand (
     schluessel TEXT PRIMARY KEY,
     wert TEXT

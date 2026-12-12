@@ -83,6 +83,17 @@ Die App wurde im Hintergrund neu gestartet. Chrome, KI-Brücke und Zeitplan wurd
 - Kombis werden nur angezeigt. Die Tipico-Ausführung setzt weiterhin ausschließlich Einzelwetten; eine automatische Kombi-Platzierung bräuchte eigene Sperren und eine Live-Abnahme.
 - Neue Tests `tests/test_16_tipps.py`. Die bestehende Analyse der laufenden Spiele nutzt die neuen Prompts erst bei neuen Runden.
 
+**Zweiter Nachtrag am 12. Dezember: Tipps besser und messbar.** Neun Verbesserungen auf Wunsch des Nutzers (eine Telegram-Meldung war ausdrücklich nicht gewünscht):
+
+- `wettsyndikat/modell.py`: Dixon-Coles-Poissonmodell aus Heim-/Auswärtstabelle und xG. Es steht als eigener Abschnitt im Datenpaket (`daten/paket.py`) und unter `modell` im Paket-JSON; `ampel.bewerte` hängt es an die Bewertung an. Runde 1 nennt es als Zweitmeinung.
+- `tipps.prognose`: Mischung aus Konsens und Modell, Stimmen, Signal gegenüber dem Markt, die drei stärksten Gründe (ähnliche zusammengefasst), Gegenargument, Ausfälle, Ausweichtipp mit doppelter Chance bei „offen“, weitere Märkte (Über/Unter 2,5, beide treffen, Endstand) und Einsatzvorschlag. Ein Stand der Prognose wird mit jeder Bewertung gespeichert.
+- `tipps.quoten_trend` und stündliches Nachlesen der Quoten im Zeitplan (nur lesen, nur mit verbundenem Chrome, 24 Stunden bis 45 Minuten vor Anpfiff).
+- `tipps.system`: Systemwette „n − 1 aus n“, exakt über alle Ausgänge gerechnet.
+- `wettsyndikat/kombibuch.py` und Tabelle `papier_kombis`: Vorschläge mitschreiben, beim ersten Anpfiff einfrieren, nach dem letzten Endstand abrechnen (Zeitplan, Ergebnis, Neustart).
+- `auswertung.py`: Trefferquote je Stufe, Rangliste (Claude, Gemini, Statistikmodell, Markt, Konsens, Prognose), gelerntes Modellgewicht und Bilanz der Papier-Kombis. Die Oberfläche zeigt das in „Tipps & Kombis“, „Auswertung“ (Karten 8–10) und „Einstellungen“.
+- Unverändert: Value-Ampel, Sperren, Probelauf, Einzelwetten-Ausführung bei Tipico.
+- Neue Tests `tests/test_17_modell_kombibuch.py`. Die Ansicht wurde mit Beispieldaten auf einer separaten Vorschau im Browser geprüft. Die laufende App braucht einen Neustart, damit sie den neuen Code verwendet. Bereits analysierte Spiele bekommen das Modell erst mit dem nächsten Datenpaket.
+
 ## 5. Für die Übernahme im Betrieb
 
 - **Start und Logins.** `installieren.bat` richtet Python-Umgebung und Node-Brücke ein. Claude Code und Antigravity brauchen ihre lokalen Logins. `chrome_starten.bat` richtet das separate Chrome-Profil ein. Dann `start.bat` aufrufen oder `.\.venv\Scripts\pythonw.exe -B -m wettsyndikat.betrieb --ohne-browser` verwenden. Die Überwachung startet den Server nach einem Fehlercode bis zu dreimal neu. NOT-AUS beendet die Überwachung. Die Diagnose liegt unter `daten/betrieb.log`.

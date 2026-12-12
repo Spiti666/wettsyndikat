@@ -7,6 +7,8 @@
   grün ist, dann zwischen WETTFENSTER setzen. Springt die Ampel vorher auf Rot,
   wird der Nutzer erneut gefragt.
 - Beim Anpfiff die Schlussquote der Referenz sichern, nach Abpfiff das Ergebnis.
+- Quotenverlauf: analysierte Spiele der nächsten 24 Stunden regelmäßig neu lesen
+  (nur lesen, nichts setzen) und Kombi-Vorschläge als Papier-Kombis mitschreiben.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import logging
 import time
 from datetime import timedelta
 
-from . import ampel, zeit
+from . import ampel, kombibuch, zeit
 from . import rechnung as R
 from .analyse import LAUFEND
 from .notaus import NotAusAktiv
@@ -32,6 +34,7 @@ class Zeitplan:
         self._aufstellung_geprueft: dict[str, float] = {}
         self._ergebnis_geprueft: dict[str, float] = {}
         self._schluss_versuche: dict[str, int] = {}
+        self._quoten_gelesen: dict[str, float] = {}
         self.letzte_pruefung: dict[str, str] = {}
         self.letzter_takt: str | None = None
 
@@ -62,6 +65,10 @@ class Zeitplan:
         self.letzter_takt = zeit.iso(zeit.jetzt())
         await asyncio.gather(*(self._pruefen(s) for s in self._relevante_spiele()))
         await self.wettfenster()
+        try:
+            self.app.kombis_merken()
+        except Exception:  # noqa: BLE001
+            log.exception("Papier-Kombis nicht gespeichert")
         try:
             await self.app.autopilot.takt()
         except (NotAusAktiv, asyncio.CancelledError):
@@ -118,6 +125,15 @@ class Zeitplan:
         if bis <= min_vor and s["analyse_status"] == "warte_aufstellung":
             self.db.setze_spiel(sid, analyse_status="unvollstaendig",
                                 hinweis="Analyse unvollständig: offizielle Aufstellungen kamen zu spät")
+            ampel.bewerte(self.db, self.cfg, sid)
+
+        # Quotenverlauf: in Ruhe neu lesen, solange das Spiel noch nicht im Wettfenster-Endspurt ist
+        q_iv = float(self.cfg.e("ablauf.quoten_verlauf_intervall_min", 60) or 0) * 60
+        if (q_iv > 0 and analysiert and s["ausgewaehlt"] and s["analyse_status"] == "fertig"
+                and ab_min < bis <= 60 * 24 and self.app.chrome.verbunden and not self.app.analyse.laeuft(sid)
+                and jetzt - self._quoten_gelesen.setdefault(sid, jetzt) >= q_iv):
+            self._quoten_gelesen[sid] = jetzt
+            await asyncio.wait_for(self.app.analyse.quoten_lesen(s, "verlauf"), 120)
             ampel.bewerte(self.db, self.cfg, sid)
 
         # Schlussquote beim Anpfiff
@@ -186,6 +202,7 @@ class Zeitplan:
         s = self.db.spiel(spiel_id)
         self.db.protokoll("zeitplan", f"Ergebnis: {s['heim']} {tore_heim}:{tore_auswaerts} {s['auswaerts']}", spiel_id=spiel_id)
         self.abrechnen(spiel_id)
+        kombibuch.abrechnen(self.db, self.cfg.f("wettfenster.min_minuten_vor_anpfiff"))
 
     def abrechnen(self, spiel_id: str) -> int:
         """Platzierte, noch nicht abgerechnete Wetten eines Spiels abrechnen, sobald der Endstand vorliegt –

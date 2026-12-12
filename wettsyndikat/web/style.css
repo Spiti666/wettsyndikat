@@ -342,3 +342,29 @@ progress::-webkit-progress-value { background:var(--akzent); }
 .kombikarte ol { list-style:none; padding:0; margin:10px 0; display:grid; gap:8px; }
 .kombikarte li { display:grid; grid-template-columns:auto 1fr auto; gap:10px; align-items:center; }
 .kombikarte li small { display:block; }
+/* Statistikmodell, Gründe, Trend, Märkte, System, Papier-Kombis */
+.pille.warn { background:var(--gelb-hell); color:var(--gelb); }
+.stimmen { display:flex; flex-wrap:wrap; gap:6px; }
+.stimmen span { padding:1px 8px; border-radius:99px; border:1px solid var(--linie); }
+.stimmen span.gleich { background:var(--akzent-hell); color:var(--akzent); border-color:transparent; }
+.stimmen span.anders { color:var(--leise); }
+.signal { margin:0; padding:6px 10px; border-radius:10px; background:var(--akzent-hell); color:var(--text); }
+.ausfaelle { display:flex; flex-wrap:wrap; gap:6px; }
+.gruende ul { margin:0; padding-left:18px; display:grid; gap:3px; font-size:13px; }
+.gruende p { margin:4px 0 0; }
+.ausweich { padding:6px 10px; border-radius:10px; border:1px dashed var(--gelb); background:var(--gelb-hell); }
+.tippkarte details { margin:0; padding:6px 10px; }
+.tippkarte details summary { cursor:pointer; }
+.trend summary { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+.trend.zum_tipp summary b { color:var(--gruen); }
+.trend.gegen_tipp summary b { color:var(--rot); }
+.trendinhalt { display:flex; gap:16px; flex-wrap:wrap; margin-top:6px; }
+.trendinhalt > div { display:grid; gap:2px; }
+.spark { color:var(--akzent); display:block; }
+.trend p { margin:6px 0 0; }
+.maerkte table, .system table { margin-top:6px; }
+.maerkte tr.fav td { font-weight:700; }
+.maerkte p, .system p { margin:6px 0 0; }
+.rangplatz { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--akzent-hell); color:var(--akzent); font-weight:700; font-size:12px; }
+.tippkarte table th, .tippkarte table td { padding:4px 5px; }
+.tippkarte table th { font-size:10.5px; letter-spacing:0; }

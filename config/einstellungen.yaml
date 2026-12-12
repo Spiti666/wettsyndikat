@@ -46,8 +46,14 @@ ablauf:
   schlussquote_minuten_vor_anpfiff: 2  # Schlussquote der Referenz kurz vor Anpfiff sichern
   bestaetigung_timeout_sek: 30   # so lange wartet die App nach dem Klick auf Bestätigung oder Ablehnung
   seiten_pause_sek: 2.5          # Pause nach jedem Seitenwechsel bei Tipico (ruhiges Tempo)
+  quoten_verlauf_intervall_min: 60  # analysierte Spiele der nächsten 24 h stündlich neu lesen (Quotenverlauf, 0 = aus)
 
 probelauf: true                  # [PROBELAUF] an: alles bis zum ausgefüllten Wettschein, kein Klick auf „Wette platzieren"
+
+# Tipps & Kombis (nur Anzeige und Papier-Kombis – die Value-Ampel bleibt unverändert streng)
+tipps:
+  modell_gewicht: 0.25           # Anteil des Statistikmodells im Prognose-Tipp (Rest: Konsens der Analysten)
+  min_spiele_modell_gewicht: 20  # ab so vielen ausgewerteten Spielen lernt die App das Gewicht selbst (10–50 %)
 
 # Tagesprogramm bis zur manuellen Bestätigung. Erteilt niemals einen Wettauftrag.
 vorbereitung:

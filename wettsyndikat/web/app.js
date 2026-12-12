@@ -603,42 +603,117 @@ async function renderSpiel(id, still) {
   };
 }
 
-// Tipps & Kombis: Prognose-Tipp für jedes Spiel, Kombi-Vorschläge
+// Tipps & Kombis: Prognose-Tipp für jedes Spiel, Statistikmodell, Kombi-Vorschläge, Papier-Kombis
 const STUFE_TEXT = { stark: "stark", solide: "solide", offen: "offen" };
 function tippMarke(pg) {
   return `<span class="tipp-marke ${esc(pg.stufe)}">${esc(pg.tipp)}</span> ${pct(pg.wahrscheinlichkeit, 0)}`;
+}
+function sparkline(werte, titel) {
+  // kleine Verlaufskurve (SVG), werte: Zahlen alt -> neu
+  if (!werte || werte.length < 2) return "";
+  const b = 120, h = 28, min = Math.min(...werte), max = Math.max(...werte), sp = (max - min) || 1;
+  const pkt = werte.map((v, i) => `${(i / (werte.length - 1) * b).toFixed(1)},${(h - 3 - (v - min) / sp * (h - 6)).toFixed(1)}`).join(" ");
+  return `<svg class="spark" viewBox="0 0 ${b} ${h}" width="${b}" height="${h}" role="img" aria-label="${esc(titel)}"><title>${esc(titel)}</title>
+    <polyline points="${pkt}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+}
+const TREND_TEXT = { zum_tipp: "Markt läuft zum Tipp", gegen_tipp: "Markt läuft gegen den Tipp", stabil: "Quote stabil", unbekannt: "Verlauf folgt" };
+function trendHtml(t) {
+  if (!t) return "";
+  const q = (t.tipico || []).map(p => p.quote);
+  const f = (t.referenz_fair || []).map(p => p.fair * 100);
+  return `<details class="trend ${esc(t.richtung)}"><summary><b>${esc(TREND_TEXT[t.richtung] || t.richtung)}</b>
+      ${t.aenderung_quote != null && q.length > 1 ? `<span class="klein leise">Tipico ${quote(q[0])} → ${quote(q[q.length - 1])}</span>` : ""}</summary>
+    <div class="trendinhalt">${q.length > 1 ? `<div><span class="klein leise">Tipico-Quote</span>${sparkline(q, "Tipico-Quote im Verlauf")}</div>` : ""}
+      ${f.length > 1 ? `<div><span class="klein leise">Markt fair</span>${sparkline(f, "Faire Marktwahrscheinlichkeit im Verlauf")}</div>` : ""}</div>
+    <p class="klein">${esc(t.hinweis)}</p></details>`;
+}
+function stimmenHtml(pg) {
+  const st = pg.stimmen || {};
+  const namen = Object.keys(st);
+  if (!namen.length) return "";
+  return `<div class="stimmen klein">${namen.map(n => `<span class="${st[n] === pg.tipp ? "gleich" : "anders"}" title="${esc(n)}: ${esc(TIPP[st[n]] || st[n])}">${esc(n === "Statistikmodell" ? "Modell" : n)} <b>${esc(st[n])}</b></span>`).join("")}</div>`;
+}
+function gruendeHtml(pg) {
+  const g = pg.gruende || [];
+  if (!g.length && !pg.gegenargument) return "";
+  return `<div class="gruende"><ul>${g.map(x => `<li><b>+${komma(x.prozentpunkte, 1)} Pp</b> ${esc(x.faktor)} <small class="leise">${esc((x.modelle || [x.modell]).join(" + "))}</small></li>`).join("")}</ul>
+    ${pg.gegenargument ? `<p class="klein leise"><b>Dagegen:</b> ${esc(pg.gegenargument)}</p>` : ""}</div>`;
+}
+function ausfallHtml(a, s) {
+  if (!a) return "";
+  const teile = [["heim", s.heim], ["auswaerts", s.auswaerts]].filter(([k]) => (a[k] || []).length)
+    .map(([k, name]) => `<span class="pille warn" title="${esc(a[k].map(x => x.name + (x.art ? " (" + x.art + ")" : "")).join(", "))}">${esc(name)}: ${a[k].length} fehlen</span>`);
+  return teile.length ? `<div class="ausfaelle">${teile.join("")}</div>` : "";
+}
+function maerkteHtml(pg) {
+  const m = pg.maerkte || [];
+  if (!m.length) return "";
+  return `<details class="maerkte"><summary class="klein">Weitere Märkte laut Statistikmodell</summary>
+    <table class="klein"><thead><tr><th>Markt</th><th class="zahl">Chance</th><th class="zahl">faire Quote</th><th class="zahl">lohnt ab</th></tr></thead>
+    ${m.map(x => `<tr class="${x.favorit ? "fav" : ""}"><td>${esc(x.markt)}</td><td class="zahl">${pct(x.wahrscheinlichkeit, 0)}</td><td class="zahl mono">${quote(x.faire_quote)}</td><td class="zahl mono">${quote(x.lohnt_ab)}</td></tr>`).join("")}</table>
+    <p class="klein leise">Bietet Tipico mindestens die Quote unter „lohnt ab“, hat der Tipp laut Modell Value. Diese Märkte setzt die App nicht.</p></details>`;
+}
+function systemHtml(sy, einsatz) {
+  if (!sy) return "";
+  return `<details class="system"><summary class="klein"><b>${esc(sy.name)}</b> · ${sy.reihen} Reihen · ein falscher Tipp ist erlaubt</summary>
+    <table class="klein"><thead><tr><th>Richtig</th><th class="zahl">Auszahlung bei ${euro(einsatz)}</th></tr></thead>
+    ${sy.tabelle.map(z => `<tr><td>${z.richtig} von ${sy.n}</td><td class="zahl mono">${z.auszahlung_min === z.auszahlung_max ? euro(z.auszahlung_min * einsatz) : euro(z.auszahlung_min * einsatz) + " – " + euro(z.auszahlung_max * einsatz)}</td></tr>`).join("")}
+    <tr><td>weniger</td><td class="zahl mono">${euro(0)}</td></tr></table>
+    <p class="klein">Chance auf Gewinn ${pct(sy.p_gewinn, 0)} · Erwartungswert <span class="${sy.edge > 0 ? "ok" : "nok"}">${sy.edge > 0 ? "+" : ""}${pct(sy.edge)}</span></p></details>`;
+}
+const PK_STATUS = { offen: "offen", gewonnen: "gewonnen", verloren: "verloren" };
+function papierHtml(liste, bilanz) {
+  if (!liste || !liste.length) return `<div class="karte leise">Noch keine Papier-Kombis. Die App schreibt jede vorgeschlagene Kombi automatisch mit, friert sie beim ersten Anpfiff ein und rechnet sie nach dem Spieltag ab.</div>`;
+  const arten = (bilanz?.arten || []).map(a => `<tr><td>${esc(a.name)}</td><td class="zahl">${a.gewonnen}/${a.anzahl}</td><td class="zahl">${pct(a.trefferquote, 0)} <small class="leise">(erw. ${pct(a.erwartete_trefferquote, 0)})</small></td>
+      <td class="zahl mono ${a.gewinn_voll > 0 ? "ok" : a.gewinn_voll < 0 ? "nok" : ""}">${euro(a.gewinn_voll)}</td><td class="zahl mono ${a.gewinn_system > 0 ? "ok" : a.gewinn_system < 0 ? "nok" : ""}">${a.system_anzahl ? euro(a.gewinn_system) : "–"}</td></tr>`).join("");
+  return `${arten ? `<table class="klein abstand"><thead><tr><th>Kombi-Art</th><th class="zahl">Treffer</th><th class="zahl">Quote</th><th class="zahl">G/V je 1 €</th><th class="zahl">als System</th></tr></thead>${arten}</table>` : ""}
+    <table class="klein abstand"><thead><tr><th>Tag</th><th>Kombi</th><th>Tipps</th><th class="zahl">Quote</th><th>Stand</th><th class="zahl">G/V</th></tr></thead>
+    ${liste.map(k => `<tr><td>${esc(tagesdatum(k.datum))}</td><td>${esc(k.name)}</td>
+      <td>${k.beine.map((b, i) => `<span class="${k.ergebnisse ? (k.ergebnisse[i] === b.tipp ? "ok" : "nok") : ""}" title="${esc(b.heim + " – " + b.auswaerts)}">${esc(b.heim.split(" ")[0])} ${esc(b.tipp)}</span>`).join(" · ")}</td>
+      <td class="zahl mono">${quote(k.gesamtquote)}</td><td><span class="pille ${k.status === "gewonnen" ? "gruen" : k.status === "verloren" ? "rot" : ""}">${esc(PK_STATUS[k.status] || k.status)}</span></td>
+      <td class="zahl mono">${k.gewinn_voll != null ? euro(k.gewinn_voll) : "–"}${k.gewinn_system != null ? `<br><small class="leise">System ${euro(k.gewinn_system)}</small>` : ""}</td></tr>`).join("")}</table>`;
 }
 async function renderTipps() {
   if (!STATUS) return;
   const datum = wahlDatum || (STATUS.spieltage.some(t => t.datum === STATUS.heute) ? STATUS.heute : STATUS.spieltag || STATUS.heute);
   const r = await api("GET", `/api/tipps?datum=${encodeURIComponent(datum)}`);
   if (!r.ok) { $("#inhalt").innerHTML = `<div class="rotbox">${esc(r.daten?.fehler)}</div>`; return; }
-  const { spiele, kombis, standardeinsatz } = r.daten;
+  const { spiele, kombis, standardeinsatz, papier_kombis, papier_bilanz, modell_gewicht } = r.daten;
   const mitTipp = spiele.filter(s => s.prognose).sort((a, b) => b.prognose.wahrscheinlichkeit - a.prognose.wahrscheinlichkeit);
   const ohne = spiele.filter(s => !s.prognose);
   const ende = STATUS.zeitplan?.fenster_ende ?? 2;
   const karten = mitTipp.map(s => {
     const pg = s.prognose;
-    const k = s.konsens || {};
+    const v = pg.verteilung || s.konsens || {};
     const vorbei = s.minuten_bis_anpfiff <= ende;
+    const aw = pg.ausweich;
     return `<article class="tippkarte ${esc(pg.stufe)}">
       <header><span class="leise klein">${esc(s.liga)} · ${uhr(s.anpfiff)}</span>
         ${pg.value ? `<span class="pille gruen" title="Alle Value-Regeln erfüllt">Value</span>` : ""}
-        ${pg.einig ? `<span class="pille" title="Beide Analysten haben dieselbe Tendenz">einig</span>` : ""}</header>
+        ${pg.einig ? `<span class="pille" title="Beide Analysten haben dieselbe Tendenz">einig</span>` : ""}
+        ${pg.modell_einig ? `<span class="pille" title="Das Statistikmodell sieht denselben Ausgang vorn">Modell ✓</span>` : ""}</header>
       <a class="paarung" href="#/spiel/${encodeURIComponent(s.id)}">${esc(s.heim)} – ${esc(s.auswaerts)}</a>
       <div class="tipp-gross"><span class="tipp-marke ${esc(pg.stufe)}">${esc(pg.tipp)}</span>
         <div><b>${esc(tippLang(pg.tipp, s))}</b><div class="klein leise">Prognose ${esc(STUFE_TEXT[pg.stufe])} · ${pct(pg.wahrscheinlichkeit, 0)} · Basis ${esc(pg.basis)}</div></div></div>
-      <div class="balken drei" aria-hidden="true">${AUSG.map(a => `<i class="${a === pg.tipp ? "an" : ""}" style="flex:${Number(k[a] || 0)}"></i>`).join("")}</div>
-      <div class="verteilung klein">${AUSG.map(a => `<span>${a} ${k[a] != null ? komma(k[a] * 100, 0) + " %" : "–"}</span>`).join("")}</div>
+      <div class="balken drei" aria-hidden="true">${AUSG.map(a => `<i class="${a === pg.tipp ? "an" : ""}" style="flex:${Number(v[a] || 0)}"></i>`).join("")}</div>
+      <div class="verteilung klein">${AUSG.map(a => `<span>${a} ${v[a] != null ? komma(v[a] * 100, 0) + " %" : "–"}</span>`).join("")}</div>
+      ${stimmenHtml(pg)}
+      ${pg.signal ? `<p class="signal klein">${esc(pg.signal)}</p>` : ""}
+      ${ausfallHtml(pg.ausfaelle, s)}
+      ${gruendeHtml(pg)}
       <dl class="tippzahlen">
         <div><dt>Tipico-Quote</dt><dd>${pg.quote ? quote(pg.quote) : "–"}</dd></div>
         <div><dt>Markt fair</dt><dd>${pct(pg.fair, 0)}</dd></div>
+        <div><dt>Analysten / Modell</dt><dd>${pct(pg.p_analysten, 0)} / ${pct(pg.p_modell, 0)}</dd></div>
         <div><dt>Edge</dt><dd class="${pg.edge > 0 ? "ok" : ""}">${pct(pg.edge)}</dd></div>
-        <div><dt>Doppelte Chance ${esc(pg.doppelte_chance)}</dt><dd>${pct(pg.p_doppelte_chance, 0)}</dd></div>
       </dl>
+      ${aw ? `<div class="ausweich klein"><b>Ausweichtipp ${esc(aw.tipp)}</b> · ${pct(aw.wahrscheinlichkeit, 0)}${aw.quote_geschaetzt ? ` · etwa Quote ${quote(aw.quote_geschaetzt)}` : ""}<br><span class="leise">${esc(aw.text)}</span></div>` : ""}
+      ${trendHtml(pg.trend)}
+      ${maerkteHtml(pg)}
       <footer>${ampelHtml(s.ampel, s.code, null)}
+        <span class="klein" title="${esc(pg.einsatz_grund)}">Einsatz ${euro(pg.einsatz_vorschlag)}</span>
         ${s.entwurf ? `<a class="btn klein" href="#/wettzettel">Entwurf ansehen</a>`
-          : `<button class="btn klein primaer" data-tipp-zettel="${esc(s.id)}" ${vorbei || !pg.quote ? "disabled" : ""}>Tipp auf den Wettzettel</button>`}</footer>
+          : `<button class="btn klein primaer" data-tipp-zettel="${esc(s.id)}" ${vorbei || !pg.quote ? "disabled" : ""}>Auf den Wettzettel</button>`}</footer>
     </article>`;
   }).join("");
   const kombiKarten = kombis.map(k => `<article class="karte kombikarte">
@@ -652,17 +727,21 @@ async function renderTipps() {
         <div><dt>Erwartungswert</dt><dd class="${k.edge > 0 ? "ok" : "nok"}">${k.edge > 0 ? "+" : ""}${pct(k.edge)}</dd></div>
         <div><dt>${euro(standardeinsatz)} Einsatz bringt</dt><dd>${euro(standardeinsatz * k.gesamtquote)}</dd></div>
       </dl>
+      ${systemHtml(k.system, standardeinsatz)}
     </article>`).join("");
   $("#inhalt").innerHTML = `
     <div class="seitentitel"><h1>Tipps &amp; Kombis <span>${esc(tagesdatum(datum))}</span></h1>${datumswahl(datum)}</div>
-    <p class="leise">Für jedes analysierte Spiel der wahrscheinlichste Ausgang nach Statistik, Form und Aufstellung, auch wenn die Quote keinen Value hat. <b>Value</b> markiert Tipps, bei denen zusätzlich alle Ampel-Regeln erfüllt sind.</p>
+    <p class="leise">Für jedes analysierte Spiel der wahrscheinlichste Ausgang. Die Prognose mischt den Konsens von Claude und Gemini mit dem quotenfreien Statistikmodell der App (Anteil ${pct(modell_gewicht, 0)}). <b>Value</b> markiert Tipps, bei denen zusätzlich alle Ampel-Regeln erfüllt sind.</p>
     <h2 class="abstand">Kombi-Vorschläge</h2>
     ${kombiKarten ? `<div class="raster">${kombiKarten}</div>
       <p class="klein leise">Trefferchance = Produkt der Einzelwahrscheinlichkeiten (Spiele als unabhängig angenommen). Kombis setzt die App nicht selbst: Bitte bei Tipico manuell zusammenstellen.</p>`
       : `<div class="karte leise">Für Kombis braucht es mindestens zwei analysierte, noch offene Spiele mit Tipico-Quote.</div>`}
     <h2 class="abstand">Einzeltipps</h2>
     ${karten ? `<div class="tippraster">${karten}</div>` : `<div class="karte leise">Noch keine analysierten Spiele an diesem Tag. <a href="#/spieltag">Zum Spieltag</a></div>`}
-    ${ohne.length ? `<p class="klein leise abstand">Ohne Tipp (Analyse fehlt): ${ohne.map(s => esc(s.heim + " – " + s.auswaerts)).join(" · ")}</p>` : ""}`;
+    ${ohne.length ? `<p class="klein leise abstand">Ohne Tipp (Analyse fehlt): ${ohne.map(s => esc(s.heim + " – " + s.auswaerts)).join(" · ")}</p>` : ""}
+    <h2 class="abstand">Papier-Kombis <span class="pille">ohne Geld</span></h2>
+    <p class="klein leise">Jeder Kombi-Vorschlag wird mit Quote mitgeschrieben und nach dem Spieltag je 1 € abgerechnet – so zeigt sich, welche Kombi-Art auf Dauer taugt.</p>
+    ${papierHtml(papier_kombis, papier_bilanz)}`;
   tageVerbinden();
   $$("[data-tipp-zettel]").forEach(b => b.onclick = async () => {
     b.disabled = true;
@@ -905,6 +984,25 @@ async function renderAuswertung() {
           <div class="klein abstand"><strong>Mit der Empfehlung:</strong> ${gruppe(U.empfohlen)}</div></div>
         <div class="karte"><h2>7 · Gewinn und Verlust <span class="pille">zweitrangig</span></h2><div class="kennzahl klein">${euro(A.gewinn_verlust.summe)}</div>
           <div class="klein leise">bei ${euro(A.gewinn_verlust.einsatz)} Einsatz. Ausdrücklich zweitrangig: Kurzfristig entscheidet Zufall, der CLV zeigt die Qualität.</div></div>
+        <div class="karte"><h2>8 · Trefferquote der Prognose-Tipps</h2>
+          ${A.tipps.anzahl ? `<table class="klein"><thead><tr><th>Stufe</th><th class="zahl">Tipps</th><th class="zahl">getroffen</th><th class="zahl">erwartet</th><th class="zahl">G/V je 1 €</th></tr></thead>
+          ${A.tipps.stufen.map(z => `<tr><td><span class="tipp-marke ${esc(z.stufe)}">${esc(z.stufe)}</span></td><td class="zahl">${z.anzahl}</td>
+            <td class="zahl ${z.trefferquote != null && z.erwartet != null ? (z.trefferquote >= z.erwartet - 0.05 ? "ok" : "nok") : ""}">${pct(z.trefferquote, 0)}</td>
+            <td class="zahl">${pct(z.erwartet, 0)}</td><td class="zahl mono">${z.mit_quote ? euro(z.gewinn_1e) : "–"}</td></tr>`).join("")}</table>
+          <div class="klein leise">Gesamt ${pct(A.tipps.trefferquote, 0)} bei ${A.tipps.anzahl} Tipps · Brier ${komma(A.tipps.brier, 3)} · Doppelte Chance (Ausweichtipp) ${pct(A.tipps.doppelte_chance.trefferquote, 0)} bei ${A.tipps.doppelte_chance.anzahl}.
+            Liegt „getroffen“ deutlich unter „erwartet“, ist die Prognose zu optimistisch.</div>`
+          : `<div class="klein leise">Noch keine Prognose-Tipps mit Endstand.</div>`}</div>
+        <div class="karte"><h2>9 · Rangliste der Stimmen</h2>
+          ${A.rangliste.length ? `<table class="klein"><thead><tr><th></th><th>Stimme</th><th class="zahl">Spiele</th><th class="zahl">Brier</th><th class="zahl">Favorit trifft</th></tr></thead>
+          ${A.rangliste.map(z => `<tr><td><span class="rangplatz">${z.platz}</span></td><td>${esc(z.name)}</td><td class="zahl">${z.spiele}</td><td class="zahl mono">${komma(z.brier, 3)}</td><td class="zahl">${pct(z.trefferquote, 0)}</td></tr>`).join("")}</table>` : `<div class="klein leise">Noch keine Spiele mit Endstand.</div>`}
+          <div class="klein leise abstand">Gewicht des Statistikmodells im Prognose-Tipp: <b>${pct(A.modell_gewicht.gewicht, 0)}</b>
+            ${A.modell_gewicht.gelernt ? `(gelernt aus ${A.modell_gewicht.spiele} Spielen)` : `(Standard – gelernt wird ab ${A.modell_gewicht.mindest} Spielen, bisher ${A.modell_gewicht.spiele})`}.
+            Die Gewichte von Claude und Gemini im Konsens schlägt die App ab 50 Spielen in den Einstellungen vor.</div></div>
+        <div class="karte"><h2>10 · Papier-Kombis</h2>
+          ${A.papier_kombis.abgerechnet ? `<table class="klein"><thead><tr><th>Art</th><th class="zahl">Treffer</th><th class="zahl">G/V Kombi</th><th class="zahl">G/V System</th></tr></thead>
+          ${A.papier_kombis.arten.map(a => `<tr><td>${esc(a.name)}</td><td class="zahl">${a.gewonnen}/${a.anzahl}</td><td class="zahl mono">${euro(a.gewinn_voll)}</td><td class="zahl mono">${a.system_anzahl ? euro(a.gewinn_system) : "–"}</td></tr>`).join("")}</table>`
+          : `<div class="klein leise">Noch keine abgerechneten Papier-Kombis.</div>`}
+          <div class="klein leise">je 1 € Einsatz, ohne echtes Geld · ${A.papier_kombis.offen} offen</div></div>
         ${gv ? `<div class="karte"><h2>Gewichte-Vorschlag</h2><div class="klein">vom ${esc(gv.datum)} · ${gv.spiele} Spiele · Status: ${esc(gv.status)}</div>
           <table class="klein">${MODELLE.map((m) => `<tr><td>${m}</td><td class="zahl">${komma(gv.gewichte[m], 3)}</td></tr>`).join("")}</table>
           <div class="klein leise">Übernehmen in den Einstellungen.</div></div>` : ""}
@@ -937,6 +1035,10 @@ const FELDER = [
     ["wettfenster.ende_minuten_vor_anpfiff", "Wettfenster bis (Minuten vor Anpfiff)", ""],
     ["wettfenster.min_minuten_vor_anpfiff", "Keine Wette, wenn Anpfiff näher als (Minuten)", ""],
     ["wettsteuer", "Wettsteuer (%)", "0, solange Tipico die Steuer selbst trägt", "pct"],
+  ]],
+  ["Tipps & Kombis", [
+    ["tipps.modell_gewicht", "Anteil Statistikmodell im Prognose-Tipp (%)", "Standard, bis die App das Gewicht ab 20 Spielen selbst lernt (höchstens 60 %)", "pct"],
+    ["ablauf.quoten_verlauf_intervall_min", "Quotenverlauf: Quoten neu lesen alle (Minuten)", "analysierte Spiele der nächsten 24 Stunden, nur lesen · 0 = aus"],
   ]],
 ];
 function holeWert(obj, pfad) { return pfad.split(".").reduce((o, k) => (o ? o[k] : undefined), obj); }
