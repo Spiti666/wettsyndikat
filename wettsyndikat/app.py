@@ -8,7 +8,7 @@ from datetime import date
 
 import httpx
 
-from . import ampel, auswertung, kombibuch, tipps, zeit
+from . import ampel, auswertung, historie, kombibuch, tipps, zeit
 from . import rechnung as R
 from .adapter import AdapterFehler, erzeuge_adapter
 from . import ki
@@ -297,6 +297,7 @@ class App:
         aus = []
         start_fenster = self.cfg.f("wettfenster.start_minuten_vor_anpfiff")
         opts = tipps.optionen(self.db, self.cfg)
+        knapp_ab = float(self.cfg.e("regeln.knapp_ab_edge", 0.0) or 0.0)
         for s in self.db.spiele_am(datum):
             b = self.db.letzte_bewertung(s["id"])
             if b is None and s["analyse_status"] != "neu":
@@ -326,6 +327,7 @@ class App:
                 "ampel": b["ampel"] if b else ("gelb" if s["analyse_status"] != "neu" else None),
                 "code": b["code"] if b else None,
                 "grund": b["grund"] if b else ("Analyse noch nicht gestartet" if s["analyse_status"] == "neu" else None),
+                "anzeige": ampel.anzeige(b["ampel"], b["code"], {**d, "grund": b["grund"]}, knapp_ab) if b else None,
             })
         return aus
 
@@ -741,6 +743,10 @@ class App:
 
     def csv(self, von: str | None, bis: str | None) -> str:
         return auswertung.csv_export(auswertung.logbuch(self.db, von=von, bis=bis))
+
+    def historie(self, liga: str, neu: bool = False) -> dict:
+        """Historischer Check einer Liga (football-data.co.uk, nur lesen, auf dem Papier)."""
+        return historie.check(self.cfg, liga, neu=neu)
 
     def auswertung(self, von: str | None, bis: str | None) -> dict:
         auswertung.gewichte_vorschlagen(self.db, self.cfg)

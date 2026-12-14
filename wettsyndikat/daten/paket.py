@@ -86,7 +86,7 @@ def _fotmob_kontext(spielseite: dict, spiel: dict, teamnamen: dict[str, str]) ->
 
 def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabelle: dict | None,
                tabelle_zeit: str | None, spielseite: dict | None, spielseite_zeit: str | None,
-               aufstellung: dict | None) -> tuple[str, dict]:
+               aufstellung: dict | None, ligaprofil: str | None = None) -> tuple[str, dict]:
     """Liefert (Text für die Modelle, strukturierte Daten fürs Logbuch)."""
     heim, gast = spiel["heim"], spiel["auswaerts"]
     hid, gid = str(spiel.get("heim_id") or ""), str(spiel.get("auswaerts_id") or "")
@@ -153,6 +153,9 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
     tormodell = M.berechne(tabelle, hid, gid) if tabelle else None
     if tormodell:
         z += M.text(tormodell, heim, gast)
+        z.append("")
+    if ligaprofil:
+        z.append(ligaprofil)
         z.append("")
 
     sq = f"Quelle: fotmob.com, Stand {_uhr(spielseite_zeit)}"

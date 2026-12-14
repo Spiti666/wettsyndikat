@@ -2,7 +2,16 @@
 
 ## Lokale Erweiterung am 12. Dezember 2026
 
-- **Premier League, Serie A, LaLiga:** `tests/test_18_ligen.py` (35 Tests) prüft, dass alle fünf Ligen bei FotMob, Oddsportal, Kicker und Tipico eingetragen sind, dass keine Vereinsnamen doppelt vergeben sind, die Zuordnung deutscher, englischer und Landesschreibweisen, Derbys mit gemeinsamem Städtenamen (Heim und Gast eindeutig) und die Liga-Prüfung auf der Tipico-Spielseite für die neuen Ligen. Vollständiger Lauf: **243 Tests bestanden** (12½ Minuten). Die Oberfläche (Liga-Kürzel, Filter, Sammelauswahl, kompakte Zeilen und Tippkarten) wurde mit 16 Beispielspielen aus allen fünf Ligen in 1440, 1024 und 375 px Breite geprüft, ohne Konsolenfehler.
+- **Ideen aus ProphitBet, Ampel-Anzeige:** `tests/test_19_historie_ampel.py` (18 Tests) prüft:
+  - RPS an Grenzfällen und Rangliste mit Skill und MAPD;
+  - alle Anzeige-Stufen der Ampel samt Knapp-Schwelle;
+  - Saison-Kürzel und CSV-Lesen (BOM, Pinnacle-Schlussquote vor Bet365);
+  - Zwischenspeicher (abgeschlossene Saisons einmal, laufende nach 12 Stunden, offline aus dem Speicher);
+  - Nachspielen ohne Blick in die Zukunft, Rendite je Mindest-Edge, Kalibrierung;
+  - Ligaprofil im Datenpaket erst ab 100 Spielen, API `/api/historie`.
+
+  Mit echten Daten von football-data.co.uk wurde der Check für alle fünf Ligen gerechnet (je etwa 1 Sekunde). Die Oberfläche wurde mit Beispieldaten im Browser geprüft.
+- **Premier League, Serie A, LaLiga:** `tests/test_18_ligen.py` (30 Tests) prüft, dass alle fünf Ligen bei FotMob, Oddsportal, Kicker und Tipico eingetragen sind, dass keine Vereinsnamen doppelt vergeben sind, die Zuordnung deutscher, englischer und Landesschreibweisen, Derbys mit gemeinsamem Städtenamen (Heim und Gast eindeutig) und die Liga-Prüfung auf der Tipico-Spielseite für die neuen Ligen. Vollständiger Lauf: **243 Tests bestanden** (12½ Minuten); mit test_19 später **261 Tests bestanden**. Die Oberfläche (Liga-Kürzel, Filter, Sammelauswahl, kompakte Zeilen und Tippkarten) wurde mit 16 Beispielspielen aus allen fünf Ligen in 1440, 1024 und 375 px Breite geprüft, ohne Konsolenfehler.
 - **Statistikmodell, Papier-Kombis, Tipp-Auswertung:** `tests/test_17_modell_kombibuch.py` (14 Tests) prüft das Poissonmodell (Summen, Favorit, xG-Anteil, Abschnitt im Datenpaket), den gemischten Prognose-Tipp mit Stimmen, Signal, Gründen, Märkten, Ausweichtipp und Einsatzvorschlag, den Quotentrend, die Systemwette 2 aus 3, das Einfrieren und Abrechnen von Papier-Kombis, die Trefferquote je Stufe, die Rangliste, das gelernte Modellgewicht sowie den Weg durch die App bis zum Wettzettel. Vollständiger Lauf: **213 Tests bestanden** (12 Minuten). Nach zwei kleinen Nachbesserungen (Schwelle des Uneinigkeits-Signals, Texte und Abstände in der Oberfläche) bestanden `test_16` und `test_17` erneut. Die Oberfläche wurde mit Beispieldaten auf einer separaten Vorschau (Port 8799) im Browser geprüft, ohne Konsolenfehler.
 - **Tipps & Kombis:** `tests/test_16_tipps.py` prüft Prognose-Tipp ohne Value, Rückfall auf Runde 1, Value-Markierung, Kombi-Rechnung (Produkt von Quote und Trefferchance, kein Spiel doppelt, Mini-Quoten unter 1,15 ausgeschlossen) sowie API und Prognose-Tipp auf dem Wettzettel (Mindestquote Tipico minus 2 %). Der Lauf ohne die Chrome-Simulationen (`test_7`, `test_8`, `test_9`) bestand mit **154 Tests**. Die Tipico-Ausführung wurde dafür nicht verändert.
 

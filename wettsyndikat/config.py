@@ -69,6 +69,7 @@ EDITIERBAR: dict[str, type] = {
     "autopilot.mindestquote_toleranz": float,
     **{f"ki.{m}.{f}": str for m in MODELLE for f in ("modell", "effort")},
     "tipps.modell_gewicht": float,
+    "regeln.knapp_ab_edge": float,
     "ablauf.quoten_verlauf_intervall_min": float,
 }
 

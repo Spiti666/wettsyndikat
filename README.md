@@ -219,6 +219,22 @@ Jede Tippkarte zeigt die Stimmen von Claude, Gemini, Modell und Markt, die drei 
 
 **Fünf Ligen.** Seit 14. Dezember lädt die App neben der 1. und 2. Bundesliga auch Premier League, Serie A und LaLiga (FotMob, Oddsportal, Kicker, Tipico in `config/selektoren.yaml`, Vereinsnamen in `config/teams.yaml`). Die Oberfläche zeigt Ligen als farbiges Kürzel (BL1, BL2, PL, SA, LL). Der Ligafilter nennt nur die Ligen des Tages. Im Spieltag wählt „Auswahl: alle · keine“ eine ganze Liga für die Analyse ab oder an. Mehr Spiele heißen mehr KI-Läufe: Ligen, die Sie nicht interessieren, vor dem Analysieren abwählen. Die Tipico-Adressen der drei neuen Ligen sind beim ersten Probelauf zu prüfen.
 
+**Ampel-Anzeige: Rot nur bei echten Hindernissen.** Die sieben Regeln für Grün sind unverändert streng. Nur Grün ist eine Empfehlung, auch für den Autopiloten. Die Listen zeigen statt „Rot“ jetzt eine Stufe:
+- **Value:** alle Regeln erfüllt.
+- **knapp:** Der Edge ist positiv, aber unter dem Mindest-Edge, oder eine weiche Regel (R, S, G) fehlt.
+- **kein Value:** Tipico zahlt weniger als fair. Das ist der Normalfall, weil die Buchmacher-Marge den Edge fast immer negativ macht.
+- **Rot:** nur, wenn Analyse oder Limit blockieren (A, L).
+
+Der Mauszeiger auf der Stufe zeigt den Grund. Ab welchem Edge „knapp“ gilt, steht in den Einstellungen.
+
+**Historischer Check (Idee aus ProphitBet).** Unter „Auswertung“ lädt die App für jede Liga die letzten drei Spielzeiten von football-data.co.uk: Ergebnisse, xG, Bet365- sowie Pinnacle- bzw. Betfair-Schlussquoten. Sie spielt das Statistikmodell Spiel für Spiel nach, jeweils nur mit dem Wissen vor dem Anpfiff. Die Ansicht zeigt:
+- das Ligaprofil (Heim/Remis/Auswärts, Tore, Über 2,5);
+- Modell, fairen Markt und Mischung im Vergleich (Brier, RPS, Skill);
+- eine Kalibrierungsgrafik;
+- die Rendite auf dem Papier je Mindest-Edge und Quotenbereich.
+
+Das Ligaprofil steht auch im Datenpaket der Analysten. Die Rangliste der Stimmen nennt zusätzlich RPS, Skill gegenüber dem Markt und MAPD. Die Liga-Kürzel tragen Länderflaggen. Flaggen und Kennzahlen stammen aus [ProphitBet](https://github.com/kochlisGit/ProphitBet-Soccer-Bets-Predictor) (MIT-Lizenz, Hinweis in `wettsyndikat/web/flaggen/LIZENZ.txt`).
+
 **Papier-Kombis und Systemwetten.** Ab drei Spielen rechnet jede Kombi auch „n − 1 aus n“ vor: Auszahlung je Trefferzahl, Gewinnchance und Erwartungswert. Die App schreibt jeden Kombi-Vorschlag ohne Geld mit und friert ihn beim ersten Anpfiff ein. Liegen alle Endstände vor, wird je 1 € als Kombi und als System abgerechnet. Die Auswertung zeigt dazu die Trefferquote je Stufe („stark“ sollte etwa 60 % treffen), eine Rangliste aller Stimmen nach Brier-Score und die Bilanz der Papier-Kombis.
 
 **Formeln** (alle im Code, nachprüfbar):

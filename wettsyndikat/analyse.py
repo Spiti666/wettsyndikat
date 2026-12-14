@@ -33,6 +33,15 @@ log = logging.getLogger(__name__)
 LAUFEND = ("daten", "r1", "r2", "r3", "r1+4", "r2+3", "r4")
 
 
+
+def _ligaprofil(cfg, liga: str) -> str | None:
+    """Ligaprofil aus dem Zwischenspeicher des Historischen Checks (lädt nichts nach)."""
+    try:
+        from . import historie
+        return historie.profil_text(cfg, liga)
+    except Exception:  # noqa: BLE001 – das Profil ist nur eine Zusatzinformation
+        return None
+
 class Analyse:
     def __init__(self, cfg: Konfig, db: DB, chrome: Chrome, notaus: NotAus, fotmob: FotMob,
                  oddsportal: Oddsportal, tipico, teams: TeamZuordnung):
@@ -188,6 +197,7 @@ class Analyse:
         text, daten = baue_paket(
             spiel={**spiel, "heim_id": heim_id, "auswaerts_id": auswaerts_id}, referenz=ref, tipico=tip,
             tabelle=tabelle, tabelle_zeit=tab_zeit, spielseite=pp, spielseite_zeit=sp_zeit, aufstellung=auf,
+            ligaprofil=_ligaprofil(self.cfg, spiel["liga"]),
         )
         self.db.ausfuehren("INSERT INTO datenpakete(spiel_id, art, text, json, zeit) VALUES(?,?,?,?,?)",
                            (spiel["id"], "paket", text, json.dumps(daten, ensure_ascii=False, default=str), jetzt_utc()))

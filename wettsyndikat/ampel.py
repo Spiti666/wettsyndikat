@@ -288,6 +288,49 @@ def bewerte_daten(
     return ergebnis("rot", erste_verletzung, f"Regel {erste_verletzung}: {reg_b[erste_verletzung]['text']}")
 
 
+# -- Anzeige-Stufe ------------------------------------------------------------------
+# Die Regeln oben bleiben streng: Nur „gruen“ ist eine Wettempfehlung (Autopilot,
+# Value-Hinweis, Wettzettel ohne Warnung). Für die Anzeige wird „rot“ aufgeteilt,
+# damit nicht jedes Spiel ohne Value wie ein Fehler aussieht:
+#   rot      – echtes Hindernis: Analyse/Modell fehlt (A) oder Limit/Wette vorhanden (L)
+#   knapp    – Edge positiv, aber unter MIN_EDGE, oder Edge reicht und eine
+#              weiche Regel (R, S, G) fehlt
+#   neutral  – kein Value: Tipico zahlt weniger als fair (normal wegen der Marge)
+#              oder die Quote liegt außerhalb des Quotenbereichs
+SPERR_CODES = ("A", "L")
+
+
+def anzeige(ampel: str | None, code: str | None, daten: Mapping[str, Any] | None,
+            knapp_ab: float = 0.0) -> dict | None:
+    """Stufe, Kurztext und Erklärung für die Oberfläche (ändert keine Regel)."""
+    if not ampel:
+        return None
+    d = daten or {}
+    if ampel == "gruen":
+        return {"stufe": "gruen", "text": "Value", "titel": d.get("grund") or "Alle Regeln erfüllt"}
+    if ampel == "gelb":
+        return {"stufe": "gelb", "text": "offen", "titel": d.get("grund") or "Bewertung steht noch aus"}
+    if code in SPERR_CODES:
+        return {"stufe": "rot", "text": f"Rot ({code})", "titel": d.get("grund") or ""}
+    edge, min_edge = d.get("bester_edge"), d.get("min_edge")
+    tipp = d.get("bester_tipp")
+    if edge is None:
+        return {"stufe": "neutral", "text": "kein Value", "titel": d.get("grund") or ""}
+    edge_txt = R.prozent_text(edge)
+    if code == "Q":
+        return {"stufe": "neutral", "text": "Quote außerhalb",
+                "titel": f"Bester Ausgang {tipp}: {d.get('grund') or ''}".strip()}
+    if edge > knapp_ab and code in ("E", "R", "S", "G"):
+        if code == "E":
+            titel = f"Edge {edge_txt} auf {tipp} – positiv, aber unter dem Mindest-Edge {R.prozent_text(min_edge, 0)}"
+        else:
+            titel = f"Edge {edge_txt} auf {tipp} reicht, aber {d.get('grund') or 'eine Regel fehlt'}"
+        return {"stufe": "knapp", "text": f"knapp {tipp}", "titel": titel}
+    return {"stufe": "neutral", "text": "kein Value",
+            "titel": f"Bester Edge {edge_txt} auf {tipp}: Tipico zahlt weniger als den fairen Preis. "
+                     "Die Prognose zeigt trotzdem den wahrscheinlichsten Ausgang."}
+
+
 def _anteile(blk: Mapping[str, Any]) -> dict[str, float]:
     p = {a: float(blk["p"][a]) for a in R.AUSGAENGE}
     s = sum(p.values())
@@ -351,6 +394,7 @@ def bewerte(db: DB, cfg: Konfig, spiel_id: str, *, speichern: bool = True) -> di
     bew["modell"] = _tormodell(db, spiel_id)
     bew["ausfaelle"] = _ausfaelle(db, spiel_id)
     bew["prognose"] = tipps.prognose(bew, **tipps.optionen(db, cfg))   # Stand für die Tipp-Auswertung
+    bew["anzeige"] = anzeige(bew.get("ampel"), bew.get("code"), bew, float(cfg.e("regeln.knapp_ab_edge", 0.0) or 0.0))
     if speichern:
         letzte = db.letzte_bewertung(spiel_id)
         if not letzte or _vergleich(letzte["daten"]) != _vergleich(bew):

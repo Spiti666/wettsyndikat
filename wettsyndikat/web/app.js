@@ -8,9 +8,11 @@ const LIGEN = { "1. Bundesliga": ["BL1", "de"], "2. Bundesliga": ["BL2", "de"], 
   "Serie A": ["SA", "it"], "LaLiga": ["LL", "es"] };
 const ligaReihe = l => { const i = Object.keys(LIGEN).indexOf(l); return i < 0 ? 99 : i; };
 const ligaKurz = l => (LIGEN[l] || [l])[0];
+const FLAGGEN = new Set(["de", "en", "it", "es"]);   // web/flaggen, aus ProphitBet (MIT-Lizenz)
 function ligaChip(l) {
   const [k, c] = LIGEN[l] || [l, "x"];
-  return `<span class="liga liga-${c}" title="${esc(l)}">${esc(k)}</span>`;
+  const flagge = FLAGGEN.has(c) ? `<img src="/static/flaggen/${c}.png" alt="" width="15" height="10">` : "";
+  return `<span class="liga liga-${c}" title="${esc(l)}">${flagge}${esc(k)}</span>`;
 }
 // Filterleiste nur mit den Ligen, die an diesem Tag spielen
 function ligaFilterHtml(liste) {
@@ -60,6 +62,12 @@ function ampelHtml(a, code, grund, klein = false) {
   const t = { gruen: "Grün", gelb: "Gelb", rot: "Rot" }[a] || a;
   return `<span class="ampel ${a}">${t}${code ? " (" + esc(code) + ")" : ""}</span>` +
     (grund ? `<div class="${klein ? "klein " : ""}leise">${esc(grund)}</div>` : "");
+}
+// Listen zeigen die Anzeige-Stufe: Value · knapp · kein Value · Rot (nur A/L) · offen
+function ampelAnzeige(s) {
+  const z = s.anzeige;
+  if (!z) return ampelHtml(s.ampel, s.code, null);
+  return `<span class="ampel ${esc(z.stufe)}" title="${esc(z.titel || s.grund || "")}">${esc(z.text)}</span>`;
 }
 function statusPille(st) {
   const farbe = { platziert: "gruen", probelauf_ok: "gruen", nicht_platziert: "rot", unklar: "rot", rueckfrage: "gelb",
@@ -346,7 +354,7 @@ async function renderStart() {
             <div class="anpfiff"><b>${uhr(x.anpfiff, false)}</b>${ligaChip(x.liga)}</div>
             <div class="paar"><b>${esc(x.heim)} <span>–</span> ${esc(x.auswaerts)}</b><small>${esc(prueftext(x))}</small></div>
             ${rundenHtml(x.fortschritt)}
-            ${ampelHtml(x.ampel, x.code, null)}
+            ${ampelAnzeige(x)}
             <span class="weiter" aria-hidden="true">›</span></a>`).join("") : `<p class="leise">Kein Spiel für heute geladen.</p>`}
         </section>
         <div class="karte zeile zwischen"><div><h2>Spieltag laden</h2><span class="klein leise" title="${esc(Object.keys(LIGEN).join(", "))}">${Object.values(LIGEN).map(v => v[0]).join(" · ")} · FotMob</span></div>
@@ -448,7 +456,7 @@ async function renderSpieltag() {
       <td class="prognose" data-label="Konsens 1 / X / 2" data-kurz="">${konsensHtml(s.konsens)}${s.prognose ? `<small class="tippzeile">Tipp ${tippMarke(s.prognose)}</small>` : ""}</td>
       <td class="quoten" data-label="Tipico 1 / X / 2" data-kurz="Tipico">${q ? AUSG.map(a => quote(q[a])).join(" · ") : "–"}<small>${s.tipico?.zeit ? uhr(s.tipico.zeit) : ""}</small></td>
       <td class="edge zahl" data-label="Bester Edge" data-kurz="Edge">${s.bester_edge != null ? `${pct(s.bester_edge)} <span class="leise">(${esc(s.bester_tipp)})</span>` : "–"}</td>
-      <td class="bewertung" title="${esc(s.grund)}">${ampelHtml(s.ampel, s.code, null)}${s.ampel === "gruen" ? `<small>ab ${quote(s.mindestquote)}</small>` : ""}</td>
+      <td class="bewertung">${ampelAnzeige(s)}${s.ampel === "gruen" ? `<small>ab ${quote(s.mindestquote)}</small>` : ""}</td>
       <td class="fenster klein" data-label="Wettfenster" data-kurz="">${fensterText(s)}</td>
     </tr>`;
   }).join("");
@@ -465,7 +473,11 @@ async function renderSpieltag() {
       <thead><tr><th title="Spiele für die Analyse wählen">✓</th><th><button class="sort" data-sort="anpfiff">Anpfiff${pfeil("anpfiff")}</button></th><th>Partie</th>
       <th>Runden</th><th>Konsens 1 / X / 2</th><th>Tipico 1 / X / 2</th><th class="zahl"><button class="sort" data-sort="edge">Bester Edge${pfeil("edge")}</button></th>
       <th>Ampel</th><th>Wettfenster</th></tr></thead><tbody>${zeilen}</tbody></table></div>
-      <p class="klein leise">Grün bedeutet, dass alle Regeln erfüllt sind. Gelb steht für eine ausstehende Bewertung, Rot für eine verletzte Regel. Die Details zeigen die Begründung.</p>`
+      <p class="klein leise legende"><span class="ampel gruen">Value</span> alle Regeln erfüllt ·
+        <span class="ampel knapp">knapp</span> Edge positiv, eine Regel knapp verfehlt ·
+        <span class="ampel neutral">kein Value</span> Tipico zahlt weniger als fair (der Normalfall) ·
+        <span class="ampel rot">Rot</span> Analyse oder Limit blockiert ·
+        <span class="ampel gelb">offen</span> Bewertung läuft. Mauszeiger auf die Stufe zeigt den Grund.</p>`
       : `<div class="karte">Keine Spiele für diese Auswahl. <a href="#/start">Zur Übersicht</a></div>`}
     ${betrieb(STATUS)}`;
   tageVerbinden();
@@ -747,7 +759,7 @@ async function renderTipps() {
         ${trendHtml(pg.trend)}
         ${maerkteHtml(pg)}
       </details>
-      <footer>${ampelHtml(s.ampel, s.code, null)}
+      <footer>${ampelAnzeige(s)}
         <span class="klein" title="${esc(pg.einsatz_grund)}">Einsatz ${euro(pg.einsatz_vorschlag)}</span>
         ${s.entwurf ? `<a class="btn klein" href="#/wettzettel">Entwurf ansehen</a>`
           : `<button class="btn klein primaer" data-tipp-zettel="${esc(s.id)}" ${vorbei || !pg.quote ? "disabled" : ""}>Auf den Wettzettel</button>`}</footer>
@@ -760,7 +772,7 @@ async function renderTipps() {
       <td class="nowrap"><span class="tipp-marke offen klein">${esc(pg.tipp)}</span> ${pct(pg.wahrscheinlichkeit, 0)}</td>
       <td class="mono">${pg.quote ? quote(pg.quote) : "–"}</td>
       <td class="nowrap">${aw ? `<b>${esc(aw.tipp)}</b> ${pct(aw.wahrscheinlichkeit, 0)}${aw.quote_geschaetzt ? ` <span class="leise">≈ ${quote(aw.quote_geschaetzt)}</span>` : ""}` : "–"}</td>
-      <td>${ampelHtml(s.ampel, s.code, null)}</td></tr>`;
+      <td>${ampelAnzeige(s)}</td></tr>`;
   }).join("");
   const kombiKarten = kombis.map(k => `<article class="karte kombikarte">
       <div class="zeile zwischen"><h2>${esc(k.name)}</h2><span class="kennzahl">${quote(k.gesamtquote)}</span></div>
@@ -1005,7 +1017,9 @@ async function renderLogbuch() {
 // ---------------------------------------------------------------------------------------------
 // 8.2 Auswertung
 async function renderAuswertung() {
-  $("#inhalt").innerHTML = `<div class="zeile zwischen"><h1>Auswertung</h1>${filterHtml("aw")}</div><div id="aw-inhalt"></div>`;
+  $("#inhalt").innerHTML = `<div class="zeile zwischen"><h1>Auswertung</h1>${filterHtml("aw")}</div><div id="aw-inhalt"></div>
+    <section id="historie" class="abstand"></section>`;
+  historieLaden(false);
   const laden = async () => {
     const q = new URLSearchParams();
     if ($("#aw-von").value) q.set("von", $("#aw-von").value);
@@ -1046,8 +1060,8 @@ async function renderAuswertung() {
             Liegt „getroffen“ deutlich unter „erwartet“, ist die Prognose zu optimistisch.</div>`
           : `<div class="klein leise">Noch keine Prognose-Tipps mit Endstand.</div>`}</div>
         <div class="karte"><h2>9 · Rangliste der Stimmen</h2>
-          ${A.rangliste.length ? `<table class="klein"><thead><tr><th></th><th>Stimme</th><th class="zahl">Spiele</th><th class="zahl">Brier</th><th class="zahl">Favorit trifft</th></tr></thead>
-          ${A.rangliste.map(z => `<tr><td><span class="rangplatz">${z.platz}</span></td><td>${esc(z.name)}</td><td class="zahl">${z.spiele}</td><td class="zahl mono">${komma(z.brier, 3)}</td><td class="zahl">${pct(z.trefferquote, 0)}</td></tr>`).join("")}</table>` : `<div class="klein leise">Noch keine Spiele mit Endstand.</div>`}
+          ${A.rangliste.length ? `<div class="tab-scroll"><table class="klein"><thead><tr><th></th><th>Stimme</th><th class="zahl">Spiele</th><th class="zahl">Brier</th><th class="zahl" title="Ranked Probability Score: wie Brier, bestraft aber „knapp daneben“ (1 statt X) weniger">RPS</th><th class="zahl" title="1 − Brier / Brier des Marktes: über 0 = besser als der faire Markt">Skill</th><th class="zahl" title="mittlere Abweichung vom fairen Markt">MAPD</th><th class="zahl">Favorit trifft</th></tr></thead>
+          ${A.rangliste.map(z => `<tr><td><span class="rangplatz">${z.platz}</span></td><td>${esc(z.name)}</td><td class="zahl">${z.spiele}</td><td class="zahl mono">${komma(z.brier, 3)}</td><td class="zahl mono">${komma(z.rps, 3)}</td><td class="zahl mono ${z.skill > 0 ? "ok" : z.skill < 0 ? "nok" : ""}">${z.skill == null ? "–" : (z.skill > 0 ? "+" : "") + pct(z.skill, 1)}</td><td class="zahl">${z.mapd == null ? "–" : komma(z.mapd * 100, 1) + " Pp"}</td><td class="zahl">${pct(z.trefferquote, 0)}</td></tr>`).join("")}</table></div>` : `<div class="klein leise">Noch keine Spiele mit Endstand.</div>`}
           <div class="klein leise abstand">Gewicht des Statistikmodells im Prognose-Tipp: <b>${pct(A.modell_gewicht.gewicht, 0)}</b>
             ${A.modell_gewicht.gelernt ? `(gelernt aus ${A.modell_gewicht.spiele} Spielen)` : `(Standard – gelernt wird ab ${A.modell_gewicht.mindest} Spielen, bisher ${A.modell_gewicht.spiele})`}.
             Die Gewichte von Claude und Gemini im Konsens schlägt die App ab 50 Spielen in den Einstellungen vor.</div></div>
@@ -1063,6 +1077,93 @@ async function renderAuswertung() {
   };
   $("#aw-filter").onclick = laden;
   await laden();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Historischer Check (football-data.co.uk; Idee und Kennzahlen aus ProphitBet, MIT-Lizenz)
+let historieLiga = "1. Bundesliga";
+async function historieLaden(neu) {
+  const ziel = $("#historie");
+  if (!ziel) return;
+  const kopf = `<div class="zeile zwischen"><div><h2>Historischer Check <span class="klein leise">letzte Spielzeiten · football-data.co.uk</span></h2></div>
+    <div class="zeile"><div class="datumswahl ligafilter" role="group" aria-label="Liga">${Object.keys(LIGEN).map(l =>
+      `<button class="tag ${historieLiga === l ? "aktiv" : ""}" data-hliga="${esc(l)}" aria-pressed="${historieLiga === l}" title="${esc(l)}">${ligaChip(l)}</button>`).join("")}</div>
+      <button class="btn klein" id="h-neu">Neu laden</button></div></div>`;
+  ziel.innerHTML = kopf + `<div class="karte leise">Lade ${esc(historieLiga)} …</div>`;
+  const verbinden = () => {
+    $$("[data-hliga]").forEach(b => b.onclick = () => { historieLiga = b.dataset.hliga; historieLaden(false); });
+    $("#h-neu").onclick = () => historieLaden(true);
+  };
+  verbinden();
+  const r = await api("GET", `/api/historie?liga=${encodeURIComponent(historieLiga)}${neu ? "&neu=true" : ""}`);
+  if (!$("#historie")) return;
+  if (!r.ok) { ziel.innerHTML = kopf + `<div class="rotbox">${esc(r.daten?.fehler || "Historische Daten nicht verfügbar")}</div>`; verbinden(); return; }
+  const H = r.daten;
+  if (!H.spiele) {
+    ziel.innerHTML = kopf + `<div class="karte leise">Keine historischen Spiele geladen${H.fehler?.length ? ` (${esc(H.fehler.join(", "))})` : ""}. Internetverbindung prüfen und „Neu laden“.</div>`;
+    verbinden(); return;
+  }
+  ziel.innerHTML = kopf + `<div class="historie-raster">
+    <div class="karte"><h3>Ligaprofil</h3>${profilHtml(H.profil)}
+      <div class="klein leise">${H.profil.spiele} Spiele aus ${H.saisons.length} Spielzeiten (${H.saisons.map(saisonText).join(", ")}).
+        Diese Grundraten stehen auch im Datenpaket der Analysten.</div></div>
+    <div class="karte"><h3>Modell gegen Markt</h3>
+      <table class="klein"><thead><tr><th>Stimme</th><th class="zahl">Brier</th><th class="zahl">RPS</th><th class="zahl">Skill</th><th class="zahl">Favorit trifft</th></tr></thead>
+      ${H.vergleich.map(v => `<tr><td>${esc(v.name)}</td><td class="zahl mono">${komma(v.brier, 3)}</td><td class="zahl mono">${komma(v.rps, 3)}</td>
+        <td class="zahl mono ${v.skill > 0 ? "ok" : v.skill < 0 ? "nok" : ""}">${v.skill == null ? "–" : (v.skill > 0 ? "+" : "") + pct(v.skill, 1)}</td><td class="zahl">${pct(v.trefferquote, 0)}</td></tr>`).join("")}</table>
+      <div class="klein leise">${H.spiele} nachgespielte Spiele: Das Statistikmodell kennt jeweils nur die Spiele davor. Markt = Pinnacle/Betfair-Schlussquote ohne Marge. Skill über 0 hieße: besser als der Markt.</div></div>
+    <div class="karte"><h3>Kalibrierung des Modells</h3>${kalibrierungSvg(H.kalibrierung)}
+      <div class="klein leise">Punkte auf der Diagonale = ehrliche Prozente. Darunter: zu optimistisch.</div></div>
+    <div class="karte breit"><h3>Wetten auf dem Papier je Mindest-Edge <span class="klein leise">1 € zur Bet365-Quote (Stellvertreter für Tipico)</span></h3>
+      ${filterChart(H.filter, H.min_edge)}
+      <div class="klein leise">Je Spiel der Ausgang mit dem höchsten Edge, falls er die Schwelle erreicht. Die Mischung entspricht dem Prognose-Tipp der App
+        (Markt statt Claude/Gemini, ${pct(H.gewicht, 0)} Modell). Negative Rendite ist der Normalfall: Darum zeigt die Ampel selten „Value“.</div></div>
+    <div class="karte"><h3>Quotenbereiche <span class="klein leise">Mischung, Edge ≥ ${pct(H.min_edge, 0)}</span></h3>
+      <table class="klein"><thead><tr><th>Quote</th><th class="zahl">Wetten</th><th class="zahl">Treffer</th><th class="zahl">Rendite</th></tr></thead>
+      ${H.quotenbereiche.map(b => `<tr><td>${quote(b.von)} – ${b.bis > 50 ? "…" : quote(b.bis)}</td><td class="zahl">${b.wetten}</td><td class="zahl">${b.wetten ? pct(b.trefferquote, 0) : "–"}</td>
+        <td class="zahl mono ${b.roi > 0 ? "ok" : b.roi < 0 ? "nok" : ""}">${b.roi == null ? "–" : (b.roi > 0 ? "+" : "") + pct(b.roi, 1)}</td></tr>`).join("")}</table></div>
+    </div>
+    <p class="klein leise">Stand ${esc(H.stand.replace("T", " "))}${H.fehler?.length ? ` · nicht geladen: ${esc(H.fehler.join(", "))}` : ""}. Nur Rückschau, keine Garantie. Die Ampel-Regeln ändert dieser Check nicht.</p>`;
+  verbinden();
+}
+const saisonText = c => `20${c.slice(0, 2)}/${c.slice(2)}`;
+function profilHtml(p) {
+  const teile = [["1", "Heimsieg"], ["X", "Remis"], ["2", "Auswärtssieg"]];
+  return `<div class="profilbalken" role="img" aria-label="${teile.map(([a, t]) => `${t} ${pct(p[a], 0)}`).join(", ")}">${teile.map(([a, t]) =>
+      `<i class="p${a}" style="flex:${p[a]}" title="${t} ${pct(p[a], 1)}"><b>${a}</b> ${pct(p[a], 0)}</i>`).join("")}</div>
+    <dl class="tippzahlen abstand"><div><dt>Ø Tore je Spiel</dt><dd>${komma(p.tore, 2)}</dd></div>
+      <div><dt>Über 2,5 Tore</dt><dd>${pct(p.ueber_2_5, 0)}</dd></div></dl>`;
+}
+function kalibrierungSvg(k) {
+  if (!k?.length) return `<div class="leise klein">Zu wenige Spiele.</div>`;
+  const W = 260, Hh = 200, P = 28, x = v => P + v * (W - P - 8), y = v => Hh - P - v * (Hh - P - 8);
+  const maxN = Math.max(...k.map(b => b.n));
+  const gitter = [0, .25, .5, .75, 1].map(v => `<line x1="${x(0)}" y1="${y(v)}" x2="${x(1)}" y2="${y(v)}" class="gitter"/>
+    <text x="${P - 4}" y="${y(v) + 3}" text-anchor="end">${v * 100}</text><text x="${x(v)}" y="${Hh - P + 13}" text-anchor="middle">${v * 100}</text>`).join("");
+  const pfad = k.map((b, i) => `${i ? "L" : "M"}${x(b.p_mittel).toFixed(1)},${y(b.haeufigkeit).toFixed(1)}`).join(" ");
+  const punkte = k.map(b => `<circle cx="${x(b.p_mittel).toFixed(1)}" cy="${y(b.haeufigkeit).toFixed(1)}" r="${(2.5 + 4 * Math.sqrt(b.n / maxN)).toFixed(1)}">
+    <title>Modell ${pct(b.p_mittel, 0)} → eingetreten ${pct(b.haeufigkeit, 0)} (${b.n} Fälle)</title></circle>`).join("");
+  return `<svg class="kalibrierung" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Kalibrierung: vorhergesagte gegen eingetretene Häufigkeit">
+    ${gitter}<line x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}" class="diagonale"/>
+    <path d="${pfad}" class="linie"/>${punkte}
+    <text x="${x(.5)}" y="${Hh - 2}" text-anchor="middle" class="achse">Modell sagt (%)</text>
+    <text x="9" y="${y(.5)}" text-anchor="middle" class="achse" transform="rotate(-90 9 ${y(.5)})">tritt ein (%)</text></svg>`;
+}
+function filterChart(stufen, aktuell) {
+  const alle = stufen.flatMap(s => [s.modell.roi, s.mischung.roi]).filter(v => v != null);
+  const max = Math.max(0.05, ...alle.map(Math.abs));
+  const balken = (w, art) => {
+    if (!w.wetten) return `<div class="fbalken leer"><span class="leise">keine Wette</span></div>`;
+    const breite = Math.abs(w.roi) / max * 50;
+    return `<div class="fbalken" title="${art}: ${w.wetten} Wetten, ${w.treffer} Treffer, Gewinn ${euro(w.gewinn)}">
+      <span class="wert ${w.roi >= 0 ? "ok" : "nok"}">${w.roi > 0 ? "+" : ""}${pct(w.roi, 1)} <small>· ${w.wetten}</small></span>
+      <span class="spur"><i class="${w.roi >= 0 ? "plus" : "minus"} ${art === "Modell" ? "m" : "x"}" style="${w.roi >= 0 ? "left:50%" : "right:50%"};width:${breite.toFixed(1)}%"></i></span></div>`;
+  };
+  return `<div class="filterchart">
+    <div class="fkopf"><span>Mindest-Edge</span><span><i class="m"></i> nur Modell</span><span><i class="x"></i> Mischung (wie Prognose-Tipp)</span></div>
+    ${stufen.map(s => `<div class="fzeile ${Math.abs(s.min_edge - aktuell) < 1e-9 ? "aktuell" : ""}"><b>${pct(s.min_edge, 0)}${Math.abs(s.min_edge - aktuell) < 1e-9 ? " ◂ eingestellt" : ""}</b>
+      ${balken(s.modell, "Modell")}${balken(s.mischung, "Mischung")}</div>`).join("")}
+    <div class="fachse"><span></span><span>Verlust ◂ 0 ▸ Gewinn (Rendite · Anzahl Wetten)</span></div></div>`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1090,6 +1191,7 @@ const FELDER = [
     ["wettsteuer", "Wettsteuer (%)", "0, solange Tipico die Steuer selbst trägt", "pct"],
   ]],
   ["Tipps & Kombis", [
+    ["regeln.knapp_ab_edge", "Ampel-Anzeige: „knapp“ ab Edge (%)", "nur Anzeige: Spiele ohne Value mit höherem Edge heißen „knapp“ statt „kein Value“ · 0 = jeder positive Edge", "pct"],
     ["tipps.modell_gewicht", "Anteil Statistikmodell im Prognose-Tipp (%)", "Standard, bis die App das Gewicht ab 20 Spielen selbst lernt (höchstens 60 %)", "pct"],
     ["ablauf.quoten_verlauf_intervall_min", "Quotenverlauf: Quoten neu lesen alle (Minuten)", "analysierte Spiele der nächsten 24 Stunden, nur lesen · 0 = aus"],
   ]],

@@ -401,3 +401,49 @@ progress::-webkit-progress-value { background:var(--akzent); }
 .offenliste summary { cursor:pointer; }
 .offenliste td, .offenliste th { padding:6px 8px; font-size:13px; }
 .offenliste .tipp-marke { min-width:20px; height:20px; font-size:12px; border-radius:6px; }
+
+/* Liga-Flaggen (ProphitBet, MIT) */
+.liga img { width:15px; height:10px; object-fit:cover; border-radius:2px; margin-right:4px; vertical-align:-1px; box-shadow:0 0 0 1px #0000001f; }
+.ligafilter .tag .liga { background:none; padding:0; }
+/* Ampel-Anzeige-Stufen */
+.ampel.knapp { color:#9a6a00; background:#fff2cf; }
+.ampel.knapp::before { background:#e9a323; box-shadow:0 0 0 2px #e9a32333; }
+.ampel.neutral { color:var(--leise); background:var(--bg); border:1px solid var(--linie); }
+.ampel.neutral::before { background:var(--linie); }
+@media (prefers-color-scheme: dark) { .ampel.knapp { color:#f3c25e; background:#3a2f12; } }
+.legende .ampel { font-size:11px; padding:2px 7px; vertical-align:1px; }
+.zahl.ok, td.ok { color:var(--gruen); } td.nok { color:var(--rot); }
+/* Historischer Check */
+#historie h2 { margin:0; }
+#historie h3 { margin:0 0 10px; font-size:15px; }
+.historie-raster { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); margin-top:12px; align-items:start; }
+.historie-raster .breit { grid-column:1/-1; }
+.profilbalken { display:flex; height:30px; border-radius:8px; overflow:hidden; gap:2px; font-size:12px; font-weight:650; }
+.profilbalken i { display:flex; align-items:center; justify-content:center; gap:4px; font-style:normal; color:#fff; white-space:nowrap; overflow:hidden; }
+.profilbalken .p1 { background:#126955; } .profilbalken .pX { background:#8a8f98; } .profilbalken .p2 { background:#3f6fb0; }
+svg.kalibrierung { width:100%; max-width:340px; display:block; margin:0 auto; font-size:9px; fill:var(--leise); }
+svg.kalibrierung .gitter { stroke:var(--linie); stroke-width:1; }
+svg.kalibrierung .diagonale { stroke:var(--leise); stroke-dasharray:4 4; stroke-width:1; }
+svg.kalibrierung .linie { fill:none; stroke:var(--akzent); stroke-width:2; }
+svg.kalibrierung circle { fill:var(--akzent); fill-opacity:.75; stroke:var(--karte); stroke-width:1; }
+svg.kalibrierung .achse { font-size:10px; fill:var(--leise); }
+.filterchart { display:grid; gap:4px; font-size:12px; }
+.filterchart .fkopf, .filterchart .fzeile, .filterchart .fachse { display:grid; grid-template-columns:130px 1fr 1fr; gap:10px; align-items:center; }
+.filterchart .fkopf { color:var(--leise); font-size:11.5px; }
+.filterchart .fkopf i { display:inline-block; width:10px; height:10px; border-radius:3px; vertical-align:-1px; margin-right:3px; }
+.filterchart i.m { background:#8a8f98; } .filterchart i.x { background:var(--akzent); }
+.filterchart .fzeile { padding:3px 0; border-top:1px solid var(--linie); }
+.filterchart .fzeile.aktuell b { color:var(--akzent); }
+.fbalken { display:grid; grid-template-columns:92px 1fr; gap:8px; align-items:center; }
+.fbalken.leer { display:flex; justify-content:center; font-size:11px; }
+.fbalken .wert { font-size:11.5px; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.fbalken .wert small { color:var(--leise); font-size:10.5px; }
+.fbalken .spur { position:relative; height:18px;
+  background:linear-gradient(90deg, transparent calc(50% - .5px), var(--leise) calc(50% - .5px), var(--leise) calc(50% + .5px), transparent calc(50% + .5px)); }
+.fbalken i { position:absolute; top:3px; height:12px; border-radius:3px; }
+.fbalken i.minus.m { background:#8a8f98; } .fbalken i.minus.x { background:var(--akzent); opacity:.6; }
+.fbalken i.plus.m { background:#6d7380; } .fbalken i.plus.x { background:var(--gruen); }
+.filterchart .fachse { color:var(--leise); font-size:11px; } .filterchart .fachse span:last-child { grid-column:2/4; text-align:center; }
+@media(max-width:720px) { .filterchart .fkopf, .filterchart .fzeile, .filterchart .fachse { grid-template-columns:70px 1fr 1fr; gap:6px; } }
+#historie td.zahl, #historie th.zahl { white-space:nowrap; }
+#historie h3 { text-transform:none; letter-spacing:0; }

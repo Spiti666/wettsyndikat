@@ -103,6 +103,16 @@ Die App wurde im Hintergrund neu gestartet. Chrome, KI-Brücke und Zeitplan wurd
 - Offen: Die Tipico-Adressen und Kopfzeilen der neuen Ligen sind noch nicht live bestätigt; der erste Probelauf zeigt es. Bei fehlender Übereinstimmung bricht die Ausführung ab.
 - Neue Tests `tests/test_18_ligen.py`.
 
+**Zweiter Nachtrag am 14. Dezember: Ideen aus ProphitBet, Ampel ohne Dauer-Rot.** Der Nutzer wollte nicht mehr fast jedes Spiel rot sehen und bat, Sinnvolles aus ProphitBet (MIT-Lizenz) zu übernehmen. Übernommen wurden die Kennzahlen, die Datenquelle für die Rückschau und Grafiken. Die Machine-Learning-Modelle, die RL-Agenten und die Desktop-Oberfläche wurden bewusst nicht übernommen: Sie bringen schwere Abhängigkeiten mit und passen nicht zur Analyse mit Claude und Gemini.
+
+- `ampel.anzeige`: Anzeige-Stufen Value, knapp, kein Value, Rot (nur A/L), offen. Die Regeln und `ampel`/`code` bleiben unverändert. Neue Einstellung `regeln.knapp_ab_edge`, Standard 0.
+- `rechnung.rps` und die Rangliste mit RPS, Skill (1 − Brier/Brier des Marktes) und MAPD.
+- `wettsyndikat/historie.py`: CSV-Dateien von football-data.co.uk (`historie` in `selektoren.yaml`), Zwischenspeicher in `daten/historie`. Die laufende Saison wird höchstens alle 12 Stunden neu geladen. Danach Nachspielen ohne Blick in die Zukunft und Auswertung. API `GET /api/historie?liga=…&neu=…`.
+- Das Ligaprofil steht im Datenpaket, aber nur aus dem Zwischenspeicher, die Analyse lädt nichts nach.
+- Ergebnis am 14.12. (drei Spielzeiten, Schlussquoten als Markt): Das Modell allein liegt in allen fünf Ligen hinter dem Markt (Skill −3 % bis −8 %). Die Mischung mit 25 % Modell liegt fast gleichauf (−1 % bis +0,03 %). Auf dem Papier gab es nur in der Premier League (Mischung, Edge 0 bis 4 %) und in der 2. Bundesliga (Mischung, Edge ab 4 %) Gewinn. Das bestätigt die strenge Grün-Regel.
+- Grafiken: Länderflaggen aus ProphitBet (`web/flaggen`, verkleinert, mit Lizenzhinweis), Ligaprofil-Balken, Kalibrierungsdiagramm (SVG) und Rendite-Balken je Mindest-Edge. Cache-Version `v=1215`.
+- Neue Tests `tests/test_19_historie_ampel.py`.
+
 ## 5. Für die Übernahme im Betrieb
 
 - **Start und Logins.** `installieren.bat` richtet Python-Umgebung und Node-Brücke ein. Claude Code und Antigravity brauchen ihre lokalen Logins. `chrome_starten.bat` richtet das separate Chrome-Profil ein. Dann `start.bat` aufrufen oder `.\.venv\Scripts\pythonw.exe -B -m wettsyndikat.betrieb --ohne-browser` verwenden. Die Überwachung startet den Server nach einem Fehlercode bis zu dreimal neu. NOT-AUS beendet die Überwachung. Die Diagnose liegt unter `daten/betrieb.log`.

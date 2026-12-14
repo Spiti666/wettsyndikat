@@ -316,32 +316,51 @@ def tipp_auswertung(eintraege: list[dict]) -> dict:
             "doppelte_chance": {**dc, "trefferquote": dc["getroffen"] / dc["anzahl"] if dc["anzahl"] else None}}
 
 
+def _anteile_aus(p: dict | None, prozent: bool) -> dict | None:
+    if not p:
+        return None
+    try:
+        w = {a: float(p[a]) / (100.0 if prozent else 1.0) for a in R.AUSGAENGE}
+    except (KeyError, TypeError, ValueError):
+        return None
+    s = sum(w.values())
+    return {a: v / s for a, v in w.items()} if s > 0 else None
+
+
 def rangliste(eintraege: list[dict]) -> list[dict]:
-    """Claude, Gemini, Statistikmodell, Markt, Konsens und Prognose im Vergleich (Brier: kleiner = besser)."""
-    quellen: dict[str, list[tuple[dict, bool]]] = {}
+    """Claude, Gemini, Statistikmodell, Markt, Konsens und Prognose im Vergleich.
+
+    Brier und RPS: kleiner = besser. Skill = 1 − Brier / Brier des Marktes auf denselben
+    Spielen (über 0 = besser als der faire Markt). MAPD = mittlere Abweichung vom Markt
+    in Prozentpunkten. Kennzahlen nach ProphitBet (MIT-Lizenz)."""
+    quellen: dict[str, list[tuple[dict, str, dict | None]]] = {}
     for e in eintraege:
         erg = e.get("ergebnis")
         if erg not in R.AUSGAENGE:
             continue
+        markt = _anteile_aus(e.get("fair"), False)
         kandidaten = {m: (e["modelle_letzte"].get(m), True) for m in MODELLE}
         kandidaten.update({"Statistikmodell": (e.get("modell"), False), "Markt (fair)": (e.get("fair"), False),
                            "Konsens": (e.get("konsens"), False),
                            "Prognose-Tipp": ((e.get("prognose") or {}).get("verteilung"), False)})
         for name, (p, prozent) in kandidaten.items():
-            if p:
-                quellen.setdefault(name, []).append((p, prozent, erg))
+            q = _anteile_aus(p, prozent)
+            if q:
+                quellen.setdefault(name, []).append((q, erg, markt))
     aus = []
     for name, werte in quellen.items():
-        briers, treffer = [], 0
-        for p, prozent, erg in werte:
-            b = _brier_aus(p, erg, prozent)
-            if b is None:
-                continue
-            briers.append(b)
-            treffer += 1 if max(R.AUSGAENGE, key=lambda a: float(p[a])) == erg else 0
-        if briers:
-            aus.append({"name": name, "spiele": len(briers), "brier": R.mittel(briers),
-                        "trefferquote": treffer / len(briers)})
+        briers = [R.brier(q, erg) for q, erg, _ in werte]
+        rpss = [R.rps(q, erg) for q, erg, _ in werte]
+        treffer = sum(1 for q, erg, _ in werte if max(R.AUSGAENGE, key=lambda a: q[a]) == erg)
+        mit_markt = [(q, erg, m) for q, erg, m in werte if m]
+        skill = mapd = None
+        if mit_markt and name != "Markt (fair)":
+            b_q = R.mittel([R.brier(q, erg) for q, erg, _ in mit_markt])
+            b_m = R.mittel([R.brier(m, erg) for _, erg, m in mit_markt])
+            skill = 1 - b_q / b_m if b_m else None
+            mapd = R.mittel([abs(q[a] - m[a]) for q, _, m in mit_markt for a in R.AUSGAENGE])
+        aus.append({"name": name, "spiele": len(briers), "brier": R.mittel(briers), "rps": R.mittel(rpss),
+                    "trefferquote": treffer / len(briers), "skill": skill, "mapd": mapd})
     aus.sort(key=lambda z: z["brier"])
     for i, z in enumerate(aus, 1):
         z["platz"] = i

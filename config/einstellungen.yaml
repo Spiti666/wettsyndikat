@@ -27,6 +27,8 @@ regeln:
   summen_toleranz: 0.5         # Summe 100 mit höchstens 0,5 Abweichung
   # Regel G: Ähnlichkeit, ab der zwei Modelle „denselben Grund" nennen (0..1)
   grund_aehnlichkeit: 0.34
+  # Nur Anzeige: ab diesem Edge heißt ein Spiel ohne Value „knapp“ statt „kein Value“ (Rot nur bei A/L)
+  knapp_ab_edge: 0.0
 
 wettfenster:
   start_minuten_vor_anpfiff: 60  # [WETTFENSTER] von 60 …
@@ -49,6 +51,11 @@ ablauf:
   quoten_verlauf_intervall_min: 60  # analysierte Spiele der nächsten 24 h stündlich neu lesen (Quotenverlauf, 0 = aus)
 
 probelauf: true                  # [PROBELAUF] an: alles bis zum ausgefüllten Wettschein, kein Klick auf „Wette platzieren"
+
+# Historischer Check (football-data.co.uk)
+historie:
+  saisons: 3                     # so viele Spielzeiten lädt der Historische Check (laufende eingeschlossen)
+  min_spiele: 4                  # Modell erst, wenn beide Teams so viele Saisonspiele haben
 
 # Tipps & Kombis (nur Anzeige und Papier-Kombis – die Value-Ampel bleibt unverändert streng)
 tipps:

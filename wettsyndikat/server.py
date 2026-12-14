@@ -1,6 +1,8 @@
 """Lokale Weboberfläche (nur auf 127.0.0.1 erreichbar)."""
 from __future__ import annotations
 
+import asyncio
+
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -223,6 +225,13 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
     @api.get("/api/auswertung")
     async def auswertung(von: str | None = None, bis: str | None = None):
         return kern.auswertung(von, bis)
+
+    @api.get("/api/historie")
+    async def historie(liga: str, neu: bool = False):
+        try:
+            return await asyncio.to_thread(kern.historie, liga, neu)
+        except KeyError as ex:
+            raise AppFehler(str(ex.args[0] if ex.args else ex))
 
     @api.get("/api/einstellungen")
     async def einstellungen():

@@ -262,6 +262,17 @@ kicker:
   mannschaft: '.kick__lineup-text'
   offizielle_mannschaft: 'main .kick__lineup-field__field-half'
 
+# Historische Ergebnisse und Quoten (Historischer Check, Ligaprofil im Datenpaket).
+# Kostenlose CSV-Dateien von football-data.co.uk – Idee aus ProphitBet (MIT-Lizenz).
+historie:
+  url: "https://football-data.co.uk/mmz4281/{saison}/{code}.csv"
+  ligen:
+    "1. Bundesliga": D1
+    "2. Bundesliga": D2
+    "Premier League": E0
+    "Serie A": I1
+    "LaLiga": SP1
+
 fotmob:
   seite: fotmob.com
   basis_url: https://www.fotmob.com

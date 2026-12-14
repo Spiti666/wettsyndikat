@@ -139,3 +139,18 @@ def gewinn(einsatz: float, quote: float, gewonnen: bool) -> float:
 def mittel(werte: Iterable[float]) -> float | None:
     w = [float(x) for x in werte if x is not None]
     return sum(w) / len(w) if w else None
+
+
+def rps(p: Mapping[str, float], ergebnis: str) -> float:
+    """Ranked Probability Score für 1/X/2 (geordnet: X liegt zwischen 1 und 2). 0 = perfekt.
+
+    Bestraft eine Fehleinschätzung weniger, wenn sie „nah dran“ war (1 getippt, X gekommen),
+    als bei einem Fehler über zwei Stufen (1 getippt, 2 gekommen). Nach ProphitBet
+    (src/core/metrics/probabilities.py, MIT-Lizenz)."""
+    kum_p = kum_o = 0.0
+    summe = 0.0
+    for a in AUSGAENGE[:-1]:
+        kum_p += float(p[a])
+        kum_o += 1.0 if a == ergebnis else 0.0
+        summe += (kum_p - kum_o) ** 2
+    return summe / (len(AUSGAENGE) - 1)
