@@ -98,6 +98,18 @@ tipico:
   liga_urls:
     "1. Bundesliga": https://sports.tipico.de/de/alle/fussball/deutschland/bundesliga
     "2. Bundesliga": https://sports.tipico.de/de/alle/fussball/deutschland/2-bundesliga
+    # Neu (Dezember 2026) – Adressen beim ersten Probelauf prüfen:
+    "Premier League": https://sports.tipico.de/de/alle/fussball/england/premier-league
+    "Serie A": https://sports.tipico.de/de/alle/fussball/italien/serie-a
+    "LaLiga": https://sports.tipico.de/de/alle/fussball/spanien/la-liga
+  # So heißt der Wettbewerb auf der Tipico-Spielseite (Kopfzeile „<Name>, <Land>“).
+  # Mehrere Namen sind erlaubt; die Spielseite muss einen davon enthalten.
+  liga_namen:
+    "1. Bundesliga": {namen: ["Bundesliga"], land: Deutschland}
+    "2. Bundesliga": {namen: ["2. Bundesliga"], land: Deutschland}
+    "Premier League": {namen: ["Premier League"], land: England}
+    "Serie A": {namen: ["Serie A"], land: Italien}
+    "LaLiga": {namen: ["LaLiga", "La Liga", "Primera División"], land: Spanien}
   # Nur diese Bereiche darf die Automatisierung berühren (Abschnitt 7.1).
   erlaubte_hosts: ["sports.tipico.de", "www.tipico.de", "tipico.de"]
   verbotene_url_teile:
@@ -230,6 +242,9 @@ oddsportal:
   liga_urls:
     "1. Bundesliga": https://www.oddsportal.com/football/germany/bundesliga/
     "2. Bundesliga": https://www.oddsportal.com/football/germany/2-bundesliga/
+    "Premier League": https://www.oddsportal.com/football/england/premier-league/
+    "Serie A": https://www.oddsportal.com/football/italy/serie-a/
+    "LaLiga": https://www.oddsportal.com/football/spain/laliga/
   # Referenz-Anbieter in Reihenfolge der Präferenz (scharfe Anbieter zuerst)
   buchmacher: ["Pinnacle", "Betfair Exchange", "Betfair", "bet365"]
   cookie_ablehnen:
@@ -240,6 +255,9 @@ kicker:
   ligen:
     "1. Bundesliga": bundesliga
     "2. Bundesliga": 2-bundesliga
+    "Premier League": premier-league
+    "Serie A": serie-a
+    "LaLiga": la-liga
   spiele: '.kick__v100-gameList__gameRow script[type="application/ld+json"]'
   mannschaft: '.kick__lineup-text'
   offizielle_mannschaft: 'main .kick__lineup-field__field-half'
@@ -250,6 +268,9 @@ fotmob:
   ligen:
     "1. Bundesliga": {id: 54, slug: bundesliga}
     "2. Bundesliga": {id: 146, slug: 2-bundesliga}
+    "Premier League": {id: 47, slug: premier-league}
+    "Serie A": {id: 55, slug: serie}
+    "LaLiga": {id: 87, slug: laliga}
   liga_url: "https://www.fotmob.com/leagues/{id}/fixtures/{slug}"
   tabelle_url: "https://www.fotmob.com/leagues/{id}/table/{slug}"
   spiel_url: "https://www.fotmob.com/match/{id}"

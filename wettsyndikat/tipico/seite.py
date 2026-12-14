@@ -236,6 +236,13 @@ class TipicoSeite:
             await asyncio.sleep(1)
         return []
 
+    def _liga_namen(self, liga: str) -> tuple[list[str], str]:
+        """Erlaubte Wettbewerbsnamen und Land, wie Tipico sie auf der Spielseite zeigt."""
+        info = (self.sel.get("liga_namen") or {}).get(liga)
+        if info:
+            return [str(n) for n in info.get("namen") or [liga]], str(info.get("land") or "")
+        return (["2. Bundesliga"] if liga.startswith("2") else ["Bundesliga"]), "Deutschland"
+
     async def finde_spiel(self, spiel: dict, *, tagesteams: list[str] = ()) -> None:
         liga_url = self.sel.get("liga_urls", {}).get(spiel["liga"])
         if not liga_url:
@@ -267,8 +274,8 @@ class TipicoSeite:
         await self.gehe_zu(ziele[0])
         kopf = await self.page.evaluate("() => (document.querySelector('main') || document.body).innerText")
         if ueber_team:
-            liga = "2. Bundesliga" if spiel["liga"].startswith("2") else "Bundesliga"
-            if kopf.strip().split("\n", 1)[0].strip() != f"{liga}, Deutschland":
+            namen, land = self._liga_namen(spiel["liga"])
+            if kopf.strip().split("\n", 1)[0].strip() not in {f"{n}, {land}" for n in namen}:
                 raise Abbruch("Wettbewerb im Spielkopf der Teamseite nicht eindeutig")
         self.pruefe_spielseite(spiel, kopf, tagesteams=tagesteams)
         self.log(f"Spiel gefunden und geprüft: {heim} – {gast}")
@@ -291,8 +298,8 @@ class TipicoSeite:
         )
         if not datum_ok:
             raise Abbruch(f"Datum {anpfiff:%d.%m.} auf der Tipico-Seite nicht gefunden – abgebrochen")
-        liga_text = "2. Bundesliga" if spiel["liga"].startswith("2") else "Bundesliga"
-        if liga_text.lower() not in text.lower():
+        namen, _ = self._liga_namen(spiel["liga"])
+        if not any(n.lower() in text.lower() for n in namen):
             raise Abbruch(f"Liga „{spiel['liga']}“ auf der Tipico-Seite nicht gefunden – abgebrochen")
 
     # -- Markt (Schritt 4) -------------------------------------------------------

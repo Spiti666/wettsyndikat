@@ -83,7 +83,7 @@ class FotMob:
         return self._sel(vorlage).format(id=info["id"], slug=info["slug"])
 
     async def spieltag(self, datum: date) -> list[dict]:
-        """Alle Spiele beider Ligen am (lokalen) Datum, mit Anpfiffzeit."""
+        """Alle Spiele der konfigurierten Ligen am (lokalen) Datum, mit Anpfiffzeit."""
         spiele = []
         for liga in self._sel("ligen"):
             pp = await self.seite(self._liga_url(liga, "liga_url"), max_alter=300)

@@ -1,6 +1,6 @@
 # Wettsyndikat
 
-**Lokale App für die Analyse von 1X2-Spielen der 1. und 2. Bundesliga mit Claude und Gemini. Die App berechnet Konsens, Edge und Ampel. Im manuellen Betrieb wählen und bestätigen Sie die Wetten in der Weboberfläche.**
+**Lokale App für die Analyse von 1X2-Spielen der 1. und 2. Bundesliga, Premier League, Serie A und LaLiga mit Claude und Gemini. Die App berechnet Konsens, Edge und Ampel. Im manuellen Betrieb wählen und bestätigen Sie die Wetten in der Weboberfläche.**
 
 > Die Analysten liefern Wahrscheinlichkeiten und Begründungen. Die App berechnet daraus ihre Empfehlung. Im manuellen Betrieb setzt sie erst nach Ihrer Bestätigung und nur ab der vereinbarten Mindestquote.
 
@@ -216,6 +216,8 @@ Die App empfiehlt höchstens einen Ausgang pro Spiel, nämlich den mit dem grö�
 **Statistikmodell, Einsatz und Verlauf.** Das Datenpaket enthält ein Dixon-Coles-Poissonmodell der App: Aus Heim- und Auswärtstabelle (und zur Hälfte xG/xGA) schätzt es die erwarteten Tore und daraus 1X2, Über/Unter 2,5, „beide treffen“ und die wahrscheinlichsten Endstände. Es kennt keine Quoten. Der Prognose-Tipp mischt den Konsens der Analysten mit dem Modell (Standard 25 %, `tipps.modell_gewicht`). Ab 20 ausgewerteten Spielen lernt die App das Gewicht selbst aus dem Brier-Score (10–50 %). Die Value-Ampel nutzt das Modell **nicht**, sie bleibt beim Konsens von Claude und Gemini.
 
 Jede Tippkarte zeigt die Stimmen von Claude, Gemini, Modell und Markt, die drei stärksten Gründe, die gemeldeten Ausfälle und das wichtigste Gegenargument. Dazu kommen der Quotenverlauf mit Hinweis („Markt läuft zum Tipp“ heißt: eher früher setzen) und weitere Märkte laut Modell mit fairer Quote und „lohnt ab“-Quote. Bei Stufe „offen“ gibt es einen Ausweichtipp mit doppelter Chance. Der Einsatzvorschlag ist 2 € nur bei „stark“ mit positivem Edge, sonst 1 €. Alle Grenzen und Sperren gelten unverändert. Analysierte Spiele der nächsten 24 Stunden werden stündlich neu ausgelesen (`ablauf.quoten_verlauf_intervall_min`, nur lesen).
+
+**Fünf Ligen.** Seit 14. Dezember lädt die App neben der 1. und 2. Bundesliga auch Premier League, Serie A und LaLiga (FotMob, Oddsportal, Kicker, Tipico in `config/selektoren.yaml`, Vereinsnamen in `config/teams.yaml`). Die Oberfläche zeigt Ligen als farbiges Kürzel (BL1, BL2, PL, SA, LL). Der Ligafilter nennt nur die Ligen des Tages. Im Spieltag wählt „Auswahl: alle · keine“ eine ganze Liga für die Analyse ab oder an. Mehr Spiele heißen mehr KI-Läufe: Ligen, die Sie nicht interessieren, vor dem Analysieren abwählen. Die Tipico-Adressen der drei neuen Ligen sind beim ersten Probelauf zu prüfen.
 
 **Papier-Kombis und Systemwetten.** Ab drei Spielen rechnet jede Kombi auch „n − 1 aus n“ vor: Auszahlung je Trefferzahl, Gewinnchance und Erwartungswert. Die App schreibt jeden Kombi-Vorschlag ohne Geld mit und friert ihn beim ersten Anpfiff ein. Liegen alle Endstände vor, wird je 1 € als Kombi und als System abgerechnet. Die Auswertung zeigt dazu die Trefferquote je Stufe („stark“ sollte etwa 60 % treffen), eine Rangliste aller Stimmen nach Brier-Score und die Bilanz der Papier-Kombis.
 

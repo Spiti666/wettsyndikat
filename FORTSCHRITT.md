@@ -94,6 +94,15 @@ Die App wurde im Hintergrund neu gestartet. Chrome, KI-Brücke und Zeitplan wurd
 - Unverändert: Value-Ampel, Sperren, Probelauf, Einzelwetten-Ausführung bei Tipico.
 - Neue Tests `tests/test_17_modell_kombibuch.py`. Die Ansicht wurde mit Beispieldaten auf einer separaten Vorschau im Browser geprüft. Die laufende App braucht einen Neustart, damit sie den neuen Code verwendet. Bereits analysierte Spiele bekommen das Modell erst mit dem nächsten Datenpaket.
 
+**Nachtrag am 14. Dezember: Premier League, Serie A, LaLiga.**
+
+- `config/selektoren.yaml`: die drei Ligen bei FotMob (IDs 47, 55, 87), Oddsportal, Kicker und Tipico. Neu `tipico.liga_namen`: Name und Land der Liga auf der Tipico-Spielseite. `tipico/seite.py` prüft den Wettbewerb jetzt darüber statt fest gegen „Bundesliga“. Für die Bundesliga ist die Prüfung unverändert.
+- `config/teams.yaml`: rund 80 Vereine mit englischer, deutscher und Landesschreibweise (zum Beispiel „Inter Mailand“, „SSC Neapel“, „Atlético Madrid“). Derbys mit gemeinsamem Städtenamen (Turin, Sevilla, Mailand, Rom, Barcelona) sind getestet.
+- `config/prompts.yaml`: Die Analysten kennen die fünf Ligen und deren Eigenheiten.
+- Oberfläche: Liga-Kürzel mit Länderfarbe statt ausgeschriebener Namen, Ligafilter nur mit den Ligen des Tages (auch auf „Tipps & Kombis“), „Auswahl: alle · keine“ für die gefilterte Liga. Spieltag in mittlerer Fensterbreite zweizeilig statt rund 175 Pixel je Spiel, Tippkarten mit eingeklappten Details, Spiele der Stufe „offen“ als kurze Liste. Cache-Version der Oberfläche auf `v=1214`.
+- Offen: Die Tipico-Adressen und Kopfzeilen der neuen Ligen sind noch nicht live bestätigt; der erste Probelauf zeigt es. Bei fehlender Übereinstimmung bricht die Ausführung ab.
+- Neue Tests `tests/test_18_ligen.py`.
+
 ## 5. Für die Übernahme im Betrieb
 
 - **Start und Logins.** `installieren.bat` richtet Python-Umgebung und Node-Brücke ein. Claude Code und Antigravity brauchen ihre lokalen Logins. `chrome_starten.bat` richtet das separate Chrome-Profil ein. Dann `start.bat` aufrufen oder `.\.venv\Scripts\pythonw.exe -B -m wettsyndikat.betrieb --ohne-browser` verwenden. Die Überwachung startet den Server nach einem Fehlercode bis zu dreimal neu. NOT-AUS beendet die Überwachung. Die Diagnose liegt unter `daten/betrieb.log`.

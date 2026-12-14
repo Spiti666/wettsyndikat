@@ -3,6 +3,25 @@
 
 const MODELLE = ["Claude", "Gemini"];
 const AUSG = ["1", "X", "2"];
+// Ligen: Kürzel und Länderfarbe für kompakte Anzeige (Reihenfolge = Sortierung im Filter)
+const LIGEN = { "1. Bundesliga": ["BL1", "de"], "2. Bundesliga": ["BL2", "de"], "Premier League": ["PL", "en"],
+  "Serie A": ["SA", "it"], "LaLiga": ["LL", "es"] };
+const ligaReihe = l => { const i = Object.keys(LIGEN).indexOf(l); return i < 0 ? 99 : i; };
+const ligaKurz = l => (LIGEN[l] || [l])[0];
+function ligaChip(l) {
+  const [k, c] = LIGEN[l] || [l, "x"];
+  return `<span class="liga liga-${c}" title="${esc(l)}">${esc(k)}</span>`;
+}
+// Filterleiste nur mit den Ligen, die an diesem Tag spielen
+function ligaFilterHtml(liste) {
+  const ligen = [...new Set(liste.map(x => x.liga))].sort((a, b) => ligaReihe(a) - ligaReihe(b));
+  if (ligen.length < 2 && !ligaFilter) return "";
+  return `<div class="datumswahl ligafilter" role="group" aria-label="Liga filtern">${["", ...ligen].map(l =>
+    `<button class="tag ${ligaFilter === l ? "aktiv" : ""}" data-liga="${esc(l)}" aria-pressed="${ligaFilter === l}" title="${esc(l || "Alle Ligen")}">${l ? esc(ligaKurz(l)) : "Alle"} <b>${liste.filter(x => !l || x.liga === l).length}</b></button>`).join("")}</div>`;
+}
+function ligaFilterVerbinden() {
+  $$("[data-liga]").forEach(b => b.onclick = () => { ligaFilter = b.dataset.liga; render(true); });
+}
 const TIPP = { "1": "Heimsieg", "X": "Unentschieden", "2": "Auswärtssieg" };
 const STATUS_TEXT = {
   entwurf: "auf dem Wettzettel", bestaetigt: "wartet", wartet_fenster: "wartet auf Wettfenster", laeuft: "läuft", vorbereitung: "Wettschein wird vorbereitet",
@@ -324,13 +343,13 @@ async function renderStart() {
         <section class="karte liste">
           <div class="listen-kopf"><h2>Heutige Spiele</h2><a href="#/spieltag" id="heute-zeigen">Zum Spieltag →</a></div>
           ${spiele.length ? spiele.map(x => `<a class="spiel-kurz" href="#/spiel/${encodeURIComponent(x.id)}">
-            <div class="anpfiff"><b>${uhr(x.anpfiff, false)}</b><span>${esc(x.liga.replace("Bundesliga","Liga"))}</span></div>
+            <div class="anpfiff"><b>${uhr(x.anpfiff, false)}</b>${ligaChip(x.liga)}</div>
             <div class="paar"><b>${esc(x.heim)} <span>–</span> ${esc(x.auswaerts)}</b><small>${esc(prueftext(x))}</small></div>
             ${rundenHtml(x.fortschritt)}
             ${ampelHtml(x.ampel, x.code, null)}
             <span class="weiter" aria-hidden="true">›</span></a>`).join("") : `<p class="leise">Kein Spiel für heute geladen.</p>`}
         </section>
-        <div class="karte zeile zwischen"><div><h2>Spieltag laden</h2><span class="klein leise">1. und 2. Bundesliga · FotMob</span></div>
+        <div class="karte zeile zwischen"><div><h2>Spieltag laden</h2><span class="klein leise" title="${esc(Object.keys(LIGEN).join(", "))}">${Object.values(LIGEN).map(v => v[0]).join(" · ")} · FotMob</span></div>
           <div class="zeile"><input type="date" id="datum" aria-label="Datum des Spieltags" value="${esc(wahlDatum || s.heute)}">
           <button class="btn primaer" id="laden">Spieltag laden</button></div></div>
       </div>
@@ -420,24 +439,26 @@ async function renderSpieltag() {
     const q = s.tipico?.quoten;
     return `<tr class="klick" data-id="${esc(s.id)}">
       <td class="auswahl-feld"><input type="checkbox" class="auswahl" aria-label="${esc(s.heim)} gegen ${esc(s.auswaerts)} auswählen" data-id="${esc(s.id)}" ${s.ausgewaehlt ? "checked" : ""}></td>
-      <td class="anpfiff"><b>${uhr(s.anpfiff,false)}</b><span>${esc(s.liga.replace("Bundesliga","Liga"))}</span></td>
+      <td class="anpfiff"><b>${uhr(s.anpfiff,false)}</b>${ligaChip(s.liga)}</td>
       <td class="paar"><a href="#/spiel/${encodeURIComponent(s.id)}">${esc(s.heim)} <span>–</span> ${esc(s.auswaerts)}</a>
         ${s.kaltstart ? `<span class="pille gelb">Kaltstart</span>` : ""}
         <small>${esc(prueftext(s))}${s.laeuft ? " · läuft" : ""}</small>
         ${s.entwurf ? '<a href="#/wettzettel" class="pille">Entwurf ansehen →</a>' : ""}</td>
       <td class="phasen">${rundenHtml(s.fortschritt)}</td>
-      <td class="prognose" data-label="Konsens 1 / X / 2">${konsensHtml(s.konsens)}${s.prognose ? `<small class="tippzeile">Tipp ${tippMarke(s.prognose)}</small>` : ""}</td>
-      <td class="quoten" data-label="Tipico 1 / X / 2">${q ? AUSG.map(a => quote(q[a])).join(" · ") : "–"}<small>${s.tipico?.zeit ? uhr(s.tipico.zeit) : ""}</small></td>
-      <td class="edge zahl" data-label="Bester Edge">${s.bester_edge != null ? `${pct(s.bester_edge)} <span class="leise">(${esc(s.bester_tipp)})</span>` : "–"}</td>
+      <td class="prognose" data-label="Konsens 1 / X / 2" data-kurz="">${konsensHtml(s.konsens)}${s.prognose ? `<small class="tippzeile">Tipp ${tippMarke(s.prognose)}</small>` : ""}</td>
+      <td class="quoten" data-label="Tipico 1 / X / 2" data-kurz="Tipico">${q ? AUSG.map(a => quote(q[a])).join(" · ") : "–"}<small>${s.tipico?.zeit ? uhr(s.tipico.zeit) : ""}</small></td>
+      <td class="edge zahl" data-label="Bester Edge" data-kurz="Edge">${s.bester_edge != null ? `${pct(s.bester_edge)} <span class="leise">(${esc(s.bester_tipp)})</span>` : "–"}</td>
       <td class="bewertung" title="${esc(s.grund)}">${ampelHtml(s.ampel, s.code, null)}${s.ampel === "gruen" ? `<small>ab ${quote(s.mindestquote)}</small>` : ""}</td>
-      <td class="fenster klein" data-label="Wettfenster">${fensterText(s)}</td>
+      <td class="fenster klein" data-label="Wettfenster" data-kurz="">${fensterText(s)}</td>
     </tr>`;
   }).join("");
   const pfeil = f => SORT.feld === f ? (SORT.ab ? " ↓" : " ↑") : "";
   $("#inhalt").innerHTML = `
     <div class="seitentitel"><h1>Spieltag <span>${esc(tagesdatum(datum))}</span></h1>${datumswahl(datum)}</div>
     <div class="zeile zwischen werkzeuge">
-      <div class="datumswahl">${["","1. Bundesliga","2. Bundesliga"].map(l => `<button class="tag ${ligaFilter === l ? "aktiv" : ""}" data-liga="${l}" aria-pressed="${ligaFilter === l}">${l || "Alle"} <b>${r.daten.filter(x => !l || x.liga === l).length}</b></button>`).join("")}</div>
+      <div class="zeile">${ligaFilterHtml(r.daten)}
+        ${spiele.length ? `<span class="klein leise auswahl-alle">Auswahl${ligaFilter ? ` ${esc(ligaKurz(ligaFilter))}` : ""}:
+          <button class="linkknopf" data-alle="1">alle</button> · <button class="linkknopf" data-alle="0">keine</button></span>` : ""}</div>
       <div class="zeile"><a class="btn" href="#/start">Anderes Datum</a>
       <button class="btn primaer" id="starten">Auswahl analysieren</button></div></div>
     ${spiele.length ? `<div class="karte spieltabelle tab-scroll"><table>
@@ -448,7 +469,17 @@ async function renderSpieltag() {
       : `<div class="karte">Keine Spiele für diese Auswahl. <a href="#/start">Zur Übersicht</a></div>`}
     ${betrieb(STATUS)}`;
   tageVerbinden();
-  $$("[data-liga]").forEach(b => b.onclick = () => { ligaFilter = b.dataset.liga; render(true); });
+  ligaFilterVerbinden();
+  $$("[data-alle]").forEach(b => b.onclick = async () => {
+    const an = b.dataset.alle === "1";
+    const ziel = spiele.filter(x => !!x.ausgewaehlt !== an);
+    for (const x of ziel) {
+      const r2 = await api("POST", `/api/spiel/${encodeURIComponent(x.id)}/auswahl`, { ausgewaehlt: an });
+      if (!r2.ok) { toast(r2.daten?.fehler || "Auswahl nicht geändert", true); break; }
+    }
+    if (ziel.length) toast(`${ziel.length} Spiel${ziel.length === 1 ? "" : "e"} ${an ? "ausgewählt" : "abgewählt"}`);
+    render(true);
+  });
   $$(".auswahl").forEach(c => {
     c.onchange = async () => {
       const r2 = await aktion("POST", `/api/spiel/${c.dataset.id}/auswahl`, { ausgewaehlt: c.checked });
@@ -536,7 +567,7 @@ async function renderSpiel(id, still) {
   $("#inhalt").innerHTML = `
     <div class="zeile zwischen"><div><a href="#/spieltag" class="klein">← Spieltag</a>
       <h1>${esc(s.heim)} – ${esc(s.auswaerts)}</h1>
-      <div class="leise">${esc(s.liga)} · Anpfiff ${esc(s.anpfiff_text)} · ${esc(ANALYSE_TEXT[s.analyse_status] || s.analyse_status)}${r.daten.laeuft ? " (läuft)" : ""}
+      <div class="leise">${ligaChip(s.liga)} ${esc(s.liga)} · Anpfiff ${esc(s.anpfiff_text)} · ${esc(ANALYSE_TEXT[s.analyse_status] || s.analyse_status)}${r.daten.laeuft ? " (läuft)" : ""}
       ${s.kaltstart ? ` · <span class="pille gelb">Kaltstart, Mindest-Edge ${pct(B.min_edge, 0)}</span>` : ""} · Advocatus Diaboli: ${esc(s.advocatus || "–")}
       ${s.aufstellungen_offiziell ? " · <span class='pille gruen'>Aufstellungen offiziell</span>" : ""}</div></div>
       <div class="zeile">${analyseKnopf}<button class="btn" id="quoten-lesen">Quoten neu lesen</button>
@@ -679,16 +710,20 @@ async function renderTipps() {
   const r = await api("GET", `/api/tipps?datum=${encodeURIComponent(datum)}`);
   if (!r.ok) { $("#inhalt").innerHTML = `<div class="rotbox">${esc(r.daten?.fehler)}</div>`; return; }
   const { spiele, kombis, standardeinsatz, papier_kombis, papier_bilanz, modell_gewicht } = r.daten;
-  const mitTipp = spiele.filter(s => s.prognose).sort((a, b) => b.prognose.wahrscheinlichkeit - a.prognose.wahrscheinlichkeit);
-  const ohne = spiele.filter(s => !s.prognose);
+  const sichtbar = spiele.filter(s => !ligaFilter || s.liga === ligaFilter);
+  const mitTipp = sichtbar.filter(s => s.prognose).sort((a, b) => b.prognose.wahrscheinlichkeit - a.prognose.wahrscheinlichkeit);
+  const ohne = sichtbar.filter(s => !s.prognose);
+  // Stufe „offen“ als kompakte Liste statt großer Karten
+  const offen = mitTipp.filter(s => s.prognose.stufe === "offen");
+  const gross = mitTipp.filter(s => s.prognose.stufe !== "offen");
   const ende = STATUS.zeitplan?.fenster_ende ?? 2;
-  const karten = mitTipp.map(s => {
+  const karten = gross.map(s => {
     const pg = s.prognose;
     const v = pg.verteilung || s.konsens || {};
     const vorbei = s.minuten_bis_anpfiff <= ende;
     const aw = pg.ausweich;
     return `<article class="tippkarte ${esc(pg.stufe)}">
-      <header><span class="leise klein">${esc(s.liga)} · ${uhr(s.anpfiff)}</span>
+      <header><span class="leise klein">${ligaChip(s.liga)} ${uhr(s.anpfiff)}</span>
         ${pg.value ? `<span class="pille gruen" title="Alle Value-Regeln erfüllt">Value</span>` : ""}
         ${pg.einig ? `<span class="pille" title="Beide Analysten haben dieselbe Tendenz">einig</span>` : ""}
         ${pg.modell_einig ? `<span class="pille" title="Das Statistikmodell sieht denselben Ausgang vorn">Modell ✓</span>` : ""}</header>
@@ -697,10 +732,7 @@ async function renderTipps() {
         <div><b>${esc(tippLang(pg.tipp, s))}</b><div class="klein leise">Prognose ${esc(STUFE_TEXT[pg.stufe])} · ${pct(pg.wahrscheinlichkeit, 0)} · Basis ${esc(pg.basis)}</div></div></div>
       <div class="balken drei" aria-hidden="true">${AUSG.map(a => `<i class="${a === pg.tipp ? "an" : ""}" style="flex:${Number(v[a] || 0)}"></i>`).join("")}</div>
       <div class="verteilung klein">${AUSG.map(a => `<span>${a} ${v[a] != null ? komma(v[a] * 100, 0) + " %" : "–"}</span>`).join("")}</div>
-      ${stimmenHtml(pg)}
       ${pg.signal ? `<p class="signal klein">${esc(pg.signal)}</p>` : ""}
-      ${ausfallHtml(pg.ausfaelle, s)}
-      ${gruendeHtml(pg)}
       <dl class="tippzahlen">
         <div><dt>Tipico-Quote</dt><dd>${pg.quote ? quote(pg.quote) : "–"}</dd></div>
         <div><dt>Markt fair</dt><dd>${pct(pg.fair, 0)}</dd></div>
@@ -708,20 +740,34 @@ async function renderTipps() {
         <div><dt>Edge</dt><dd class="${pg.edge > 0 ? "ok" : ""}">${pct(pg.edge)}</dd></div>
       </dl>
       ${aw ? `<div class="ausweich klein"><b>Ausweichtipp ${esc(aw.tipp)}</b> · ${pct(aw.wahrscheinlichkeit, 0)}${aw.quote_geschaetzt ? ` · etwa Quote ${quote(aw.quote_geschaetzt)}` : ""}<br><span class="leise">${esc(aw.text)}</span></div>` : ""}
-      ${trendHtml(pg.trend)}
-      ${maerkteHtml(pg)}
+      <details class="mehr"><summary>Stimmen, Gründe, Verlauf, Märkte</summary>
+        ${stimmenHtml(pg)}
+        ${ausfallHtml(pg.ausfaelle, s)}
+        ${gruendeHtml(pg)}
+        ${trendHtml(pg.trend)}
+        ${maerkteHtml(pg)}
+      </details>
       <footer>${ampelHtml(s.ampel, s.code, null)}
         <span class="klein" title="${esc(pg.einsatz_grund)}">Einsatz ${euro(pg.einsatz_vorschlag)}</span>
         ${s.entwurf ? `<a class="btn klein" href="#/wettzettel">Entwurf ansehen</a>`
           : `<button class="btn klein primaer" data-tipp-zettel="${esc(s.id)}" ${vorbei || !pg.quote ? "disabled" : ""}>Auf den Wettzettel</button>`}</footer>
     </article>`;
   }).join("");
+  const offenZeilen = offen.map(s => {
+    const pg = s.prognose, aw = pg.ausweich;
+    return `<tr class="klick" data-id="${esc(s.id)}"><td class="nowrap">${uhr(s.anpfiff, false)} ${ligaChip(s.liga)}</td>
+      <td><a href="#/spiel/${encodeURIComponent(s.id)}">${esc(s.heim)} – ${esc(s.auswaerts)}</a>${pg.signal ? `<small class="leise"> · ${esc(pg.signal)}</small>` : ""}</td>
+      <td class="nowrap"><span class="tipp-marke offen klein">${esc(pg.tipp)}</span> ${pct(pg.wahrscheinlichkeit, 0)}</td>
+      <td class="mono">${pg.quote ? quote(pg.quote) : "–"}</td>
+      <td class="nowrap">${aw ? `<b>${esc(aw.tipp)}</b> ${pct(aw.wahrscheinlichkeit, 0)}${aw.quote_geschaetzt ? ` <span class="leise">≈ ${quote(aw.quote_geschaetzt)}</span>` : ""}` : "–"}</td>
+      <td>${ampelHtml(s.ampel, s.code, null)}</td></tr>`;
+  }).join("");
   const kombiKarten = kombis.map(k => `<article class="karte kombikarte">
       <div class="zeile zwischen"><h2>${esc(k.name)}</h2><span class="kennzahl">${quote(k.gesamtquote)}</span></div>
       <p class="klein leise">${esc(k.beschreibung)}</p>
       <ol>${k.beine.map(b => `<li><span class="tipp-marke ${esc(b.stufe)}">${esc(b.tipp)}</span>
         <span><a href="#/spiel/${encodeURIComponent(b.spiel_id)}">${esc(b.heim)} – ${esc(b.auswaerts)}</a>
-        <small class="leise">${uhr(b.anpfiff)} · ${pct(b.wahrscheinlichkeit, 0)}</small></span><b class="mono">${quote(b.quote)}</b></li>`).join("")}</ol>
+        <small class="leise">${b.liga ? ligaChip(b.liga) + " " : ""}${uhr(b.anpfiff)} · ${pct(b.wahrscheinlichkeit, 0)}</small></span><b class="mono">${quote(b.quote)}</b></li>`).join("")}</ol>
       <dl class="tippzahlen">
         <div><dt>Trefferchance</dt><dd>${pct(k.wahrscheinlichkeit)}</dd></div>
         <div><dt>Erwartungswert</dt><dd class="${k.edge > 0 ? "ok" : "nok"}">${k.edge > 0 ? "+" : ""}${pct(k.edge)}</dd></div>
@@ -731,18 +777,25 @@ async function renderTipps() {
     </article>`).join("");
   $("#inhalt").innerHTML = `
     <div class="seitentitel"><h1>Tipps &amp; Kombis <span>${esc(tagesdatum(datum))}</span></h1>${datumswahl(datum)}</div>
-    <p class="leise">Für jedes analysierte Spiel der wahrscheinlichste Ausgang. Die Prognose mischt den Konsens von Claude und Gemini mit dem quotenfreien Statistikmodell der App (Anteil ${pct(modell_gewicht, 0)}). <b>Value</b> markiert Tipps, bei denen zusätzlich alle Ampel-Regeln erfüllt sind.</p>
+    ${ligaFilterHtml(spiele) ? `<div class="zeile werkzeuge">${ligaFilterHtml(spiele)}${ligaFilter ? `<span class="klein leise">Kombis gelten für alle Ligen</span>` : ""}</div>` : ""}
+    <p class="leise klein">Für jedes analysierte Spiel der wahrscheinlichste Ausgang. Die Prognose mischt den Konsens von Claude und Gemini mit dem quotenfreien Statistikmodell der App (Anteil ${pct(modell_gewicht, 0)}). <b>Value</b> markiert Tipps, bei denen zusätzlich alle Ampel-Regeln erfüllt sind.</p>
     <h2 class="abstand">Kombi-Vorschläge</h2>
     ${kombiKarten ? `<div class="raster">${kombiKarten}</div>
       <p class="klein leise">Trefferchance = Produkt der Einzelwahrscheinlichkeiten (Spiele als unabhängig angenommen). Kombis setzt die App nicht selbst: Bitte bei Tipico manuell zusammenstellen.</p>`
       : `<div class="karte leise">Für Kombis braucht es mindestens zwei analysierte, noch offene Spiele mit Tipico-Quote.</div>`}
-    <h2 class="abstand">Einzeltipps</h2>
-    ${karten ? `<div class="tippraster">${karten}</div>` : `<div class="karte leise">Noch keine analysierten Spiele an diesem Tag. <a href="#/spieltag">Zum Spieltag</a></div>`}
+    <h2 class="abstand">Einzeltipps <span class="klein leise">${gross.length} stark/solide${offen.length ? ` · ${offen.length} offen` : ""}</span></h2>
+    ${karten ? `<div class="tippraster">${karten}</div>` : mitTipp.length ? "" : `<div class="karte leise">Noch keine analysierten Spiele an diesem Tag. <a href="#/spieltag">Zum Spieltag</a></div>`}
+    ${offenZeilen ? `<details class="karte offenliste abstand" ${karten ? "" : "open"}><summary><b>Offene Spiele (${offen.length})</b> <span class="klein leise">– kein Ausgang klar vorn, Ausweichtipp Doppelte Chance</span></summary>
+      <div class="tab-scroll"><table><thead><tr><th>Anpfiff</th><th>Partie</th><th>Tipp</th><th>Quote</th><th>Ausweich</th><th>Ampel</th></tr></thead><tbody>${offenZeilen}</tbody></table></div></details>` : ""}
     ${ohne.length ? `<p class="klein leise abstand">Ohne Tipp (Analyse fehlt): ${ohne.map(s => esc(s.heim + " – " + s.auswaerts)).join(" · ")}</p>` : ""}
     <h2 class="abstand">Papier-Kombis <span class="pille">ohne Geld</span></h2>
     <p class="klein leise">Jeder Kombi-Vorschlag wird mit Quote mitgeschrieben und nach dem Spieltag je 1 € abgerechnet – so zeigt sich, welche Kombi-Art auf Dauer taugt.</p>
     ${papierHtml(papier_kombis, papier_bilanz)}`;
   tageVerbinden();
+  ligaFilterVerbinden();
+  $$(".offenliste tr.klick").forEach(tr => tr.onclick = e => {
+    if (!e.target.closest("a")) location.hash = `#/spiel/${tr.dataset.id}`;
+  });
   $$("[data-tipp-zettel]").forEach(b => b.onclick = async () => {
     b.disabled = true;
     const r2 = await api("POST", "/api/wettzettel", { spiel_id: b.dataset.tippZettel, prognose: true });
@@ -794,7 +847,7 @@ async function renderWettzettel() {
     const tq = e.tipico?.quoten;
     const warn = e.mindestquote_empfohlen && zahl(e.mindestquote) < e.mindestquote_empfohlen - 1e-9;
     return `<tr data-i="${i}">
-      <td><strong>${esc(s.heim)} – ${esc(s.auswaerts)}</strong><div class="klein leise">${esc(s.liga)} · ${esc(s.anpfiff_text)}</div>
+      <td><strong>${esc(s.heim)} – ${esc(s.auswaerts)}</strong><div class="klein leise">${ligaChip(s.liga)} ${esc(s.anpfiff_text)}</div>
         ${ampelHtml(e.ampel, null, null)} ${e.vorbereitet ? '<span class="pille">Lokal vorbereitet</span>' : ""} ${e.uebersteuert ? `<span class="pille rot">Übersteuert</span>` : ""}</td>
       <td><select data-f="tipp">${AUSG.map((a) => `<option value="${a}" ${e.tipp === a ? "selected" : ""}>${a} – ${TIPP[a]}</option>`).join("")}</select>
         <div class="klein leise">Tipico ${tq ? quote(tq[e.tipp]) : "–"} · ${uhr(e.tipico?.zeit)}</div></td>
@@ -928,7 +981,7 @@ async function renderLogbuch() {
     if (!r.ok) return;
     const zeilen = r.daten.map((e) => {
       const w = e.wette;
-      return `<tr class="klick" data-id="${esc(e.spiel_id)}"><td>${uhr(e.anpfiff)}<div class="klein leise">${esc(e.liga)}</div></td>
+      return `<tr class="klick" data-id="${esc(e.spiel_id)}"><td>${uhr(e.anpfiff)} ${ligaChip(e.liga)}</td>
         <td>${esc(e.paarung)}${e.kaltstart ? ` <span class="pille gelb">Kaltstart</span>` : ""}</td>
         <td class="mono klein">${e.konsens ? AUSG.map((a) => pct(e.konsens[a], 0)).join(" / ") : "–"}</td>
         <td>${ampelHtml(e.ampel, e.code, null)}</td>
