@@ -98,7 +98,7 @@ tipico:
   liga_urls:
     "1. Bundesliga": https://sports.tipico.de/de/alle/fussball/deutschland/bundesliga
     "2. Bundesliga": https://sports.tipico.de/de/alle/fussball/deutschland/2-bundesliga
-    # Neu (Dezember 2026) – Adressen beim ersten Probelauf prüfen:
+    # Neu (Dezember 2026) – am 15.12.2026 per Tipico-Selbsttest bestätigt (Seite, Spielsuche, 3-Weg-Markt):
     "Premier League": https://sports.tipico.de/de/alle/fussball/england/premier-league
     "Serie A": https://sports.tipico.de/de/alle/fussball/italien/serie-a
     "LaLiga": https://sports.tipico.de/de/alle/fussball/spanien/la-liga
