@@ -4,7 +4,7 @@
 
 > Die Analysten liefern Wahrscheinlichkeiten und Begründungen. Die App berechnet daraus ihre Empfehlung. Im manuellen Betrieb setzt sie erst nach Ihrer Bestätigung und nur ab der vereinbarten Mindestquote.
 
-**Stand 12. Dezember 2026.** In der Standardkonfiguration bereitet die App die heutigen Partien automatisch vor. Die Wettentscheidung bleibt manuell. Der Wett-Autopilot ist aus und der Probelauf ist an. [Projektprompt](prompt.md) · [Fortschritt und Übergabe](FORTSCHRITT.md) · [Testbericht](TESTBERICHT.md)
+**Stand 15. Dezember 2026.** Die App bereitet die heutigen Partien automatisch vor. In der Konfiguration des Repositorys ist der Wett-Autopilot eingeschaltet und der Probelauf an: Der Autopilot füllt Wettscheine aus, platziert aber nichts, solange der Probelauf an ist. [Projektprompt](prompt.md) · [Fortschritt und Übergabe](FORTSCHRITT.md) · [Testbericht](TESTBERICHT.md)
 
 ### Funktionen auf einen Blick
 
@@ -16,7 +16,10 @@
 - **Tipico-Ausführung in 10 Schritten** mit harten Sperren im Code: Limits, eine Wette pro Spiel, Mindestquote, Abbruch bei Captcha, Login oder unbekanntem Dialog. **Probelauf** beim ersten Start an.
 - **Aufstellungsprüfung im Hintergrund.** Der Zeitplan arbeitet auch bei geschlossener Weboberfläche und ausgeschaltetem Wett-Autopilot.
 - **Automatische Vorbereitung.** Die App lädt den heutigen Spielplan und analysiert ausgewählte Partien. Eine grüne Empfehlung mit beiden bestätigten Startelfen und aktualisierten Quoten erscheint als lokaler Entwurf. Die App wartet auf Ihre Entscheidung im Wettzettel.
-- **Autopilot (optional).** Diese gesonderte Einstellung kann den Spieltag laden, analysieren und nach Abschluss einen Wettauftrag starten. Für eine manuelle Wettentscheidung bleibt sie ausgeschaltet.
+- **Autopilot.** Diese gesonderte Einstellung lädt den Spieltag, analysiert und startet nach Abschluss einen Wettauftrag. Sie ist in der aktuellen Konfiguration eingeschaltet; für eine rein manuelle Wettentscheidung unter Einstellungen → Autopilot ausschalten.
+- **Fünf Ligen:** 1. und 2. Bundesliga, Premier League, Serie A und LaLiga, als Kürzel mit Länderflagge.
+- **Laufender Kalender** in der Übersicht: heute in der Mitte, 15 Tage zurück und voraus, mit den Flaggen der Länder, die an einem Tag spielen.
+- **Historischer Check** (Idee aus ProphitBet): das Statistikmodell über drei Spielzeiten von football-data.co.uk nachgespielt, mit Kalibrierung und Rendite je Mindest-Edge.
 - **Weboberfläche** mit Live-Denken der Analysten und **NOT-AUS**.
 - **Logbuch** mit Schattenwetten, Schlussquote und CLV, CSV-Export und Auswertung (Brier-Score, Debatten-, Filter- und Übersteuert-Check).
 
@@ -77,7 +80,7 @@ Der Klon enthält das Quellpaket `wettsyndikat/daten/`. Die lokale Datenbank mit
 
 - **AGB prüfen.** Viele Buchmacher verbieten automatisierte Software in ihren AGB. Bitte prüfen Sie die AGB von Tipico und die Nutzungsbedingungen Ihrer Claude- und Gemini-Konten.
 - **Nur Spielgeld.** Laden Sie nur so viel Guthaben auf Ihr Tipico-Konto, wie das System verlieren darf, und setzen Sie **in Tipico selbst** ein niedriges Einzahlungslimit.
-- **Tipp ja, Value selten.** Jedes analysierte Spiel bekommt einen Prognose-Tipp. Die strenge Value-Ampel wird trotzdem meist gelb oder rot sein: Grün heißt, dass auch die Quote einen messbaren Vorteil bietet.
+- **Tipp ja, Value selten.** Jedes analysierte Spiel bekommt einen Prognose-Tipp. Die strenge Value-Ampel zeigt trotzdem meist „kein Value“ oder „knapp“: Grün heißt, dass auch die Quote einen messbaren Vorteil bietet. Rot erscheint nur, wenn die Analyse fehlt oder ein Limit greift.
 - **Der Probelauf ist am Anfang eingeschaltet.** Die App füllt den Wettschein aus, klickt aber nicht auf „Wette platzieren“, bis Sie den Probelauf bewusst ausschalten.
 - Glücksspiel kann süchtig machen. Hilfe bekommen Sie anonym und kostenlos bei der BZgA: **0800 1 37 27 00** oder auf www.check-dein-spiel.de.
 
@@ -149,7 +152,7 @@ Die Startdatei verwendet `wettsyndikat.betrieb`. Endet der Server unerwartet mit
 
 | Schritt | Wer | Was passiert |
 |---|---|---|
-| 1. Spieltag laden | App | Nach Bestätigung der Ersthinweise lädt die automatische Vorbereitung die heutigen Spiele beider Ligen von FotMob. Andere Tage können Sie selbst laden. |
+| 1. Spieltag laden | App | Nach Bestätigung der Ersthinweise lädt die automatische Vorbereitung die heutigen Spiele aller fünf Ligen von FotMob. Andere Tage können Sie selbst laden. |
 | 2. Datenpaket | App | Pro Spiel Tabelle, Form, xG/xGA, Heim-/Auswärtsbilanz, Ausfälle, Aufstellungen und Quoten mit Quelle und Uhrzeit. Für die Prognose braucht die App zwei vollständige Startelfen in der Kicker-Vorschau. |
 | 3. Runde 1 – Analyse | App | Beide Modelle erstellen unabhängig ihre Erstanalyse. |
 | 4. Runde 2 und 3 – Debatte | App | Beide Modelle prüfen gegenseitig ihre Analyse. Ein Modell übernimmt in Runde 2 die Rolle des Advocatus Diaboli. In Runde 3 revidieren beide ihre Einschätzung anhand der Kritik. |
@@ -197,7 +200,7 @@ Der rote **NOT-AUS**-Knopf oben rechts ist auf jedem Bildschirm sichtbar.
 
 ## 7. Ampel und Regeln
 
-**Grün** bedeutet, dass für einen Ausgang alle Regeln gleichzeitig erfüllt sind. **Gelb** heißt: Die Analyse läuft noch, die Aufstellungen fehlen noch oder eine Quote wurde nicht gefunden. **Rot** zeigt den Code der ersten verletzten Regel.
+**Grün** bedeutet, dass für einen Ausgang alle Regeln gleichzeitig erfüllt sind. **Gelb** heißt: Die Analyse läuft noch, die Aufstellungen fehlen noch oder eine Quote wurde nicht gefunden. Intern trägt jedes andere Ergebnis den Code der ersten verletzten Regel. Angezeigt wird es abgestuft als „knapp“, „kein Value“ oder, nur bei A und L, als Rot (siehe „Ampel-Anzeige“ unten).
 
 | Code | Regel (Standardwert) |
 |---|---|
@@ -320,7 +323,7 @@ Grenzwerte ändern Sie unter **Einstellungen**. Das Lockern von Sperren, das Aus
 | Harte Vorfrist | mehr als 2 Minuten vor Anpfiff | späteste Analyse- und Wettannahmegrenze im Betrieb |
 | Probelauf | an | beim ersten Start an |
 | Gewichte | je 50 % | Ab 50 abgeschlossenen Auswertungen der aktuellen Modelle sind frühestens alle 30 Tage neue Vorschläge möglich. |
-| Autopilot | aus · alle Spiele · 1 € · 45 Min. vor Anpfiff | läuft ohne Klick (siehe Abschnitt 9) |
+| Autopilot | an · alle Spiele · 1 € · 45 Min. vor Anpfiff | läuft ohne Klick (siehe Abschnitt 9) |
 | Adapter | Lokaler Login | pro Modell lokaler Login (KI-Brücke), Browser oder offizielle API |
 
 Alle Texte und Werte liegen im Ordner **`config`** und lassen sich mit einem Texteditor (zum Beispiel Notepad++) ändern. Danach die App neu starten.
@@ -418,7 +421,13 @@ tipico\
 ├─ wettsyndikat\     Programmcode
 │  ├─ rechnung.py    Formeln (fair, Konsens, Edge, Mindestquote, Brier, CLV)
 │  ├─ datenblock.py  Datenblock lesen und prüfen
-│  ├─ ampel.py       Regeln E R S G Q A L
+│  ├─ ampel.py       Regeln E R S G Q A L, Anzeige-Stufen
+│  ├─ modell.py      Statistikmodell (Dixon-Coles-Poisson)
+│  ├─ tipps.py       Prognose-Tipps und Kombi-Vorschläge
+│  ├─ kombibuch.py   Papier-Kombis mitschreiben und abrechnen
+│  ├─ auswertung.py  Brier, RPS, Skill, MAPD, Rangliste, Gewichte
+│  ├─ historie.py    Historischer Check (football-data.co.uk)
+│  ├─ teams.py       Vereinsnamen aller fünf Ligen zuordnen
 │  ├─ sperren.py     harte Sperren
 │  ├─ analyse.py     Runden 1–4, Kaltstart, Advocatus Diaboli
 │  ├─ zeitplan.py    Aufstellungen, Wettfenster, Schlussquote, Ergebnis
@@ -427,9 +436,9 @@ tipico\
 │  ├─ autopilot.py   Spieltag laden, Analyse 45 Min. vor Anpfiff, automatisch setzen
 │  ├─ ki.py          Client der KI-Brücke (Start, Status, Aufträge)
 │  ├─ adapter\       Claude und Gemini: lokal (Brücke), Browser oder API
-│  ├─ daten\         FotMob, Kicker, Oddsportal, Datenpaket
+│  ├─ daten\         FotMob (Spielplan, Kalender), Kicker, Oddsportal, Datenpaket
 │  ├─ tipico\        Ausführung nach Abschnitt 7.2
-│  └─ web\           Oberfläche
+│  └─ web\           Oberfläche (mit Länderflaggen aus ProphitBet, MIT-Lizenz)
 ├─ tests\            Abnahmetests (siehe TESTBERICHT.md)
 └─ daten\            Datenbank, Screenshots, Protokoll (wird angelegt)
 ```
