@@ -4,7 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import date
+import time
+from datetime import date, timedelta
 
 import httpx
 
@@ -743,6 +744,47 @@ class App:
 
     def csv(self, von: str | None, bis: str | None) -> str:
         return auswertung.csv_export(auswertung.logbuch(self.db, von=von, bis=bis))
+
+    async def kalender(self, tage: int = 15) -> dict:
+        """Laufender Kalender: heute in der Mitte, je ``tage`` davor und danach.
+
+        Welche Ligen an welchem Tag spielen, kommt aus dem FotMob-Saisonspielplan (30 Minuten
+        zwischengespeichert); geladene Spieltage aus der eigenen Datenbank. Ist FotMob nicht
+        erreichbar, zeigt der Kalender wenigstens die geladenen Spiele.
+        """
+        heute = zeit.heute_lokal()
+        von, bis = heute - timedelta(days=tage), heute + timedelta(days=tage)
+        schluessel = (von, bis)
+        c = getattr(self, "_kalender_cache", None)
+        if c and c[0] == schluessel and time.monotonic() - c[1] < 1800:
+            plan, fehler = c[2], c[3]
+        else:
+            try:
+                plan, fehler = await self.fotmob.kalender(von, bis)
+            except Exception as ex:  # noqa: BLE001
+                plan, fehler = {}, {"FotMob": str(ex)}
+            if plan or not fehler:
+                self._kalender_cache = (schluessel, time.monotonic(), plan, fehler)
+        geladen: dict[str, dict[str, int]] = {}
+        for r in self.db.alle("SELECT datum, liga, COUNT(*) AS anzahl FROM spiele WHERE datum BETWEEN ? AND ? "
+                              "GROUP BY datum, liga", (von.isoformat(), bis.isoformat())):
+            geladen.setdefault(r["datum"], {})[r["liga"]] = r["anzahl"]
+        reihe = list(self.cfg.sel("fotmob.ligen") or {})
+        rang = lambda liga: reihe.index(liga) if liga in reihe else len(reihe)  # noqa: E731
+        liste = []
+        for i in range(2 * tage + 1):
+            d = (von + timedelta(days=i)).isoformat()
+            ligen = {l: dict(v) for l, v in plan.get(d, {}).items()}
+            for l, n in geladen.get(d, {}).items():   # Spiele aus der DB ergänzen (z. B. FotMob offline)
+                ligen.setdefault(l, {"anzahl": n, "beendet": 0})
+            liste.append({
+                "datum": d,
+                "ligen": [{"liga": l, **ligen[l]} for l in sorted(ligen, key=rang)],
+                "anzahl": sum(v["anzahl"] for v in ligen.values()),
+                "geladen": sum(geladen.get(d, {}).values()),
+            })
+        return {"heute": heute.isoformat(), "von": von.isoformat(), "bis": bis.isoformat(),
+                "tage": liste, "fehler": fehler}
 
     def historie(self, liga: str, neu: bool = False) -> dict:
         """Historischer Check einer Liga (football-data.co.uk, nur lesen, auf dem Papier)."""

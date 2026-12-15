@@ -112,6 +112,32 @@ class FotMob:
         spiele.sort(key=lambda s: (s["anpfiff"], s["liga"], s["id"]))
         return spiele
 
+    async def kalender(self, von: date, bis: date) -> tuple[dict[str, dict[str, dict]], dict[str, str]]:
+        """Spiele je Tag und Liga im Zeitraum (aus dem Saison-Spielplan der Ligaseiten).
+
+        Gibt ``({datum: {liga: {"anzahl", "beendet"}}}, {liga: fehler})`` zurück; eine nicht
+        erreichbare Liga fehlt dann nur, die anderen bleiben sichtbar.
+        """
+        tage: dict[str, dict[str, dict]] = {}
+        fehler: dict[str, str] = {}
+        for liga in self._sel("ligen"):
+            try:
+                pp = await self.liga(liga)
+            except Exception as ex:  # noqa: BLE001
+                fehler[liga] = str(ex)
+                continue
+            for m in (pp.get("fixtures") or {}).get("allMatches", []):
+                st = m.get("status") or {}
+                if not st.get("utcTime") or st.get("cancelled"):
+                    continue
+                tag = zeit.datum_lokal(zeit.parse(st["utcTime"]))
+                if not von <= tag <= bis:
+                    continue
+                eintrag = tage.setdefault(tag.isoformat(), {}).setdefault(liga, {"anzahl": 0, "beendet": 0})
+                eintrag["anzahl"] += 1
+                eintrag["beendet"] += bool(st.get("finished"))
+        return tage, fehler
+
     async def spiel(self, spiel_id: str, url: str | None = None, *, max_alter: float = 0) -> dict:
         return await self.seite(url or self._sel("spiel_url").format(id=spiel_id), max_alter=max_alter)
 

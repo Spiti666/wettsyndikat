@@ -244,6 +244,81 @@ function tageVerbinden() {
     else render(true);
   });
 }
+// Laufender Kalender: heute in der Mitte, 15 Tage zurück und 15 voraus, Flaggen der spielenden Länder.
+// Die Daten kommen im Hintergrund (FotMob-Spielplan), damit die Übersicht nie darauf wartet.
+let KALENDER = null, kalenderHolt = false;
+function kalenderAktuell() {
+  return KALENDER && KALENDER.heute === STATUS.heute && Date.now() - KALENDER.geholt < 30 * 60000;
+}
+async function kalenderHolen() {
+  if (kalenderHolt || kalenderAktuell()) return;
+  kalenderHolt = true;
+  try {
+    const r = await api("GET", "/api/kalender");
+    if (r.ok) KALENDER = { ...r.daten, geholt: Date.now() };
+    else if (!KALENDER) KALENDER = { heute: STATUS.heute, tage: [], fehler: { FotMob: r.daten?.fehler || "nicht erreichbar" }, geholt: Date.now() - 25 * 60000 };
+  } finally { kalenderHolt = false; }
+  const ziel = $("#kalender");
+  if (ziel) { ziel.outerHTML = kalenderHtml(); kalenderVerbinden(); }
+}
+function kalenderHtml() {
+  const k = KALENDER && KALENDER.heute === STATUS.heute ? KALENDER : null;
+  const kurz = ds => new Date(ds + "T12:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "short" });
+  const kopf = `<div class="zeile zwischen"><h2>Kalender</h2><span class="klein leise">${k ? `${esc(kurz(k.von))} – ${esc(kurz(k.bis))}` : "±15 Tage"}</span></div>`;
+  if (!k) return `<section class="karte kalender" id="kalender">${kopf}<p class="leise klein">Lade Spielplan …</p></section>`;
+  if (!k.tage.length) return `<section class="karte kalender" id="kalender">${kopf}<p class="leise klein">Spielplan nicht erreichbar – neuer Versuch in wenigen Minuten.</p></section>`;
+  const tage = new Map(k.tage.map(t => [t.datum, t]));
+  const tag0 = new Date(k.von + "T12:00:00"), tagN = new Date(k.bis + "T12:00:00");
+  const start = new Date(tag0); start.setDate(start.getDate() - ((start.getDay() + 6) % 7));   // Montag davor
+  const ende = new Date(tagN); ende.setDate(ende.getDate() + (6 - (tagN.getDay() + 6) % 7));    // Sonntag danach
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const zellen = [];
+  for (const d = new Date(start); d <= ende; d.setDate(d.getDate() + 1)) {
+    const ds = iso(d), t = tage.get(ds);
+    if (!t) { zellen.push(`<span class="ktag leer" aria-hidden="true"></span>`); continue; }
+    const laender = [...new Set(t.ligen.map(l => (LIGEN[l.liga] || [l.liga, "x"])[1]))];
+    const flaggen = laender.map(c => FLAGGEN.has(c) ? `<img src="/static/flaggen/${c}.png" alt="" width="15" height="10">` : `<i class="kpunkt"></i>`).join("");
+    const datumText = d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" });
+    const titel = t.anzahl
+      ? `${datumText}: ` + t.ligen.map(l => `${l.liga} ${l.anzahl}${l.beendet ? ` (${l.beendet} beendet)` : ""}`).join(" · ") +
+        (t.geladen ? ` – geladen, öffnet den Spieltag` : ds < k.heute ? "" : ` – klicken zum Laden`)
+      : `${datumText}: keine Spiele`;
+    const klassen = ["ktag", ds === k.heute ? "heute" : ds < k.heute ? "vergangen" : "", t.anzahl ? "spiele" : "frei", t.geladen ? "geladen" : "",
+      d.getDay() === 0 || d.getDay() === 6 ? "wochenende" : "", d.getDate() === 1 ? "monatsanfang" : ""].filter(Boolean).join(" ");
+    zellen.push(t.anzahl
+      ? `<button class="${klassen}" data-kdatum="${ds}" title="${esc(titel)}" aria-label="${esc(titel)}"${ds === k.heute ? ` aria-current="date"` : ""}>
+          <span class="kkopf"><span class="knr">${d.getDate()}</span><b class="kzahl">${t.anzahl}</b></span><span class="kflaggen">${flaggen}</span></button>`
+      : `<span class="${klassen}" title="${esc(titel)}"${ds === k.heute ? ` aria-current="date"` : ""}><span class="knr">${d.getDate()}</span></span>`);
+  }
+  const fehlt = Object.keys(k.fehler || {});
+  return `<section class="karte kalender" id="kalender">${kopf}
+    <div class="kgitter" role="group" aria-label="Spielkalender">
+      ${["Mo","Di","Mi","Do","Fr","Sa","So"].map(w => `<span class="kwtag">${w}</span>`).join("")}
+      ${zellen.join("")}
+    </div>
+    <div class="klegende klein leise"><span><i class="kmuster geladen"></i>geladen</span><span><i class="kmuster spiele"></i>Spiele</span>
+      ${fehlt.length ? `<span class="nok" title="${esc(Object.entries(k.fehler).map(([a, b]) => a + ": " + b).join("\n"))}">ohne ${esc(fehlt.map(ligaKurz).join(", "))}</span>` : ""}</div>
+  </section>`;
+}
+function kalenderVerbinden() {
+  $$("[data-kdatum]").forEach(b => b.onclick = () => {
+    const ds = b.dataset.kdatum, t = KALENDER.tage.find(x => x.datum === ds);
+    ligaFilter = "";
+    if (t && t.geladen) {
+      wahlDatum = ds === STATUS.heute ? null : ds;
+      location.hash = "#/spieltag";
+      return;
+    }
+    // Noch nicht geladen: Datum ins Ladefeld übernehmen, der Nutzer startet das Laden selbst
+    wahlDatum = ds;
+    const feld = $("#datum");
+    if (feld) {
+      feld.value = ds;
+      feld.closest(".karte").scrollIntoView({ behavior: "smooth", block: "center" });
+      $("#laden")?.focus({ preventScroll: true });
+    }
+  });
+}
 function prueftext(s) {
   if (s.ergebnis) return `Endstand ${s.tore_heim} : ${s.tore_auswaerts}`;
   if (s.analyse_status === "fehler" || s.analyse_status === "unvollstaendig") return s.hinweis || "Analyse prüfen";
@@ -300,6 +375,7 @@ function systemkarte(s) {
     `<div class="rotbox">${esc(m)} · ${esc(g)} <button class="btn klein" data-reset="${esc(m)}">Zurücksetzen</button></div>`).join("");
   const z = !!zeitplanAktiv(s);
   return `<aside class="seitenleiste">
+    ${kalenderHtml()}
     <section class="karte"><div class="zeile zwischen"><h2>Systemstatus</h2>
       <button class="btn klein" id="login-pruefen">Status prüfen</button></div>
       ${zustand("Zeitplan", z, z ? "Aktiv" : "Prüfen")}
@@ -364,6 +440,8 @@ async function renderStart() {
       ${systemkarte(s)}
     </div>`;
   tageVerbinden();
+  kalenderVerbinden();
+  kalenderHolen();
   $("#heute-zeigen").onclick = () => { wahlDatum = null; ligaFilter = ""; };
   $("#datum").onchange = e => { wahlDatum = e.target.value || null; };
   const ausfuehren = (id, url, text) => {

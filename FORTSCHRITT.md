@@ -113,6 +113,13 @@ Die App wurde im Hintergrund neu gestartet. Chrome, KI-Brücke und Zeitplan wurd
 - Grafiken: Länderflaggen aus ProphitBet (`web/flaggen`, verkleinert, mit Lizenzhinweis), Ligaprofil-Balken, Kalibrierungsdiagramm (SVG) und Rendite-Balken je Mindest-Edge. Cache-Version `v=1215`.
 - Neue Tests `tests/test_19_historie_ampel.py`.
 
+**Dritter Nachtrag am 15. Dezember: laufender Kalender in der Übersicht.** Oben in der Seitenleiste der Übersicht steht ein Kalender mit heute in der Mitte, 15 Tagen davor und 15 danach (Wochenraster Mo–So). Er rückt jeden Tag von selbst weiter. Jeder Spieltag trägt die Flaggen der spielenden Länder und die Zahl der Spiele; der Tooltip nennt Ligen und Anzahl. Ein Klick auf einen geladenen Tag öffnet den Spieltag. Bei einem noch nicht geladenen Tag übernimmt der Klick nur das Datum ins Feld „Spieltag laden“, das Laden startet der Nutzer selbst.
+
+- `FotMob.kalender(von, bis)` zählt die Spiele je Tag und Liga aus dem Saisonspielplan der Ligaseiten (abgesagte Spiele nicht, Ortszeit entscheidet).
+- `App.kalender()` und `GET /api/kalender`: 30 Minuten Zwischenspeicher je Fenster, neuer Tag gleich neues Fenster. Ist FotMob nicht erreichbar, zeigt der Kalender die geladenen Spiele aus der Datenbank und nennt die fehlenden Ligen.
+- Die Oberfläche holt den Kalender im Hintergrund, die Übersicht wartet nie darauf. Cache-Version `v=1218`.
+- Neue Tests `tests/test_20_kalender.py`.
+
 ## 5. Für die Übernahme im Betrieb
 
 - **Start und Logins.** `installieren.bat` richtet Python-Umgebung und Node-Brücke ein. Claude Code und Antigravity brauchen ihre lokalen Logins. `chrome_starten.bat` richtet das separate Chrome-Profil ein. Dann `start.bat` aufrufen oder `.\.venv\Scripts\pythonw.exe -B -m wettsyndikat.betrieb --ohne-browser` verwenden. Die Überwachung startet den Server nach einem Fehlercode bis zu dreimal neu. NOT-AUS beendet die Überwachung. Die Diagnose liegt unter `daten/betrieb.log`.

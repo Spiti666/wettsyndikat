@@ -447,3 +447,36 @@ svg.kalibrierung .achse { font-size:10px; fill:var(--leise); }
 @media(max-width:720px) { .filterchart .fkopf, .filterchart .fzeile, .filterchart .fachse { grid-template-columns:70px 1fr 1fr; gap:6px; } }
 #historie td.zahl, #historie th.zahl { white-space:nowrap; }
 #historie h3 { text-transform:none; letter-spacing:0; }
+
+/* Laufender Kalender (Übersicht): heute in der Mitte, ±15 Tage, Flaggen je spielendem Land */
+.kalender h2 { margin:0; }
+.kgitter { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; margin-top:10px; }
+.kwtag { font-size:10.5px; font-weight:650; color:var(--leise); text-align:center; text-transform:uppercase; letter-spacing:.04em; padding-bottom:2px; }
+.ktag { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-height:46px; min-width:0;
+  padding:4px 4px 5px; border:1px solid transparent; border-radius:7px; background:none; font:inherit; color:var(--text); text-align:left; }
+.ktag.leer { visibility:hidden; }
+.ktag.frei { color:var(--leise); opacity:.62; }
+.ktag.wochenende .knr { font-weight:700; }
+.ktag.spiele { background:var(--akzent-hell); cursor:pointer; }
+.ktag.spiele:hover { border-color:var(--akzent); }
+.ktag.geladen { border-color:color-mix(in srgb, var(--akzent) 55%, transparent); }
+.ktag.vergangen { opacity:.55; }
+.ktag.vergangen.spiele { background:var(--bg); }
+.ktag.vergangen:hover { opacity:.9; }
+.ktag.heute { opacity:1; border-color:var(--akzent); box-shadow:inset 0 0 0 1px var(--akzent); }
+.ktag.heute .knr { color:var(--akzent); }
+.knr { font-size:12px; line-height:1; font-weight:600; }
+.kkopf { display:flex; justify-content:space-between; align-items:baseline; gap:2px; width:100%; }
+.kzahl { font-size:9.5px; line-height:1; color:var(--leise); font-weight:650; }
+.ktag { padding-inline:3px; }
+.kflaggen { display:flex; flex-wrap:wrap; gap:2px; }
+.kflaggen img { display:block; width:15px; height:10px; border-radius:2px; box-shadow:0 0 0 1px #0000001f; }
+.kpunkt { display:block; width:8px; height:8px; border-radius:50%; background:var(--leise); }
+.klegende { display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:8px; }
+.klegende span { display:inline-flex; align-items:center; gap:5px; }
+.kmuster { display:inline-block; width:12px; height:9px; border-radius:3px; background:var(--akzent-hell); border:1px solid transparent; }
+.kmuster.geladen { border-color:var(--akzent); }
+@media(max-width:900px) { .ktag { min-height:52px; } .kflaggen img { width:18px; height:12px; } }
+.ktag.monatsanfang .knr::after { content:"."; }
+.ktag.monatsanfang { box-shadow:inset 2px 0 0 var(--leise); }
+.ktag.heute.monatsanfang { box-shadow:inset 0 0 0 1px var(--akzent); }

@@ -2,6 +2,7 @@
 
 ## Lokale Erweiterung am 12. Dezember 2026
 
+- **Laufender Kalender (15. Dezember):** `tests/test_20_kalender.py` (5 Tests) prüft das Zählen je Tag und Liga aus dem FotMob-Spielplan (abgesagte Spiele nicht, Ortszeit entscheidet), heute in der Mitte von 31 Tagen, das tägliche Weiterrücken samt Zwischenspeicher, geladene Spiele und den Ersatz aus der Datenbank, wenn FotMob nicht erreichbar ist. Vollständiger Lauf: **266 Tests bestanden** (12 Minuten 40 Sekunden). Die Oberfläche wurde mit echtem FotMob-Spielplan und Beispieldaten in 1440 und 1024 px (hell und dunkel) sowie 375 px geprüft; Klick auf einen geladenen Tag öffnet den Spieltag, auf einen anderen setzt er das Ladedatum.
 - **Ideen aus ProphitBet, Ampel-Anzeige:** `tests/test_19_historie_ampel.py` (18 Tests) prüft:
   - RPS an Grenzfällen und Rangliste mit Skill und MAPD;
   - alle Anzeige-Stufen der Ampel samt Knapp-Schwelle;

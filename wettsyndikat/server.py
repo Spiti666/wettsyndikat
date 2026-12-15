@@ -226,6 +226,10 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
     async def auswertung(von: str | None = None, bis: str | None = None):
         return kern.auswertung(von, bis)
 
+    @api.get("/api/kalender")
+    async def kalender():
+        return await kern.kalender()
+
     @api.get("/api/historie")
     async def historie(liga: str, neu: bool = False):
         try:

@@ -161,7 +161,7 @@ Die Startdatei verwendet `wettsyndikat.betrieb`. Endet der Server unerwartet mit
 
 **So bedienen Sie es:**
 
-1. **Übersicht** zeigt die nächste Aufstellungsprüfung und den Systemstatus. Die automatische Vorbereitung kontrolliert Chrome und die lokale KI-Brücke regelmäßig. Bei einer abgelaufenen Tipico-Sitzung melden Sie sich im App-Profil an.
+1. **Übersicht** zeigt die nächste Aufstellungsprüfung, den Systemstatus und einen laufenden Kalender (heute in der Mitte, ±15 Tage) mit den Flaggen der Länder, die an einem Tag spielen. Ein Klick auf einen geladenen Tag öffnet den Spieltag; bei anderen Tagen setzt er das Datum in „Spieltag laden“. Die automatische Vorbereitung kontrolliert Chrome und die lokale KI-Brücke regelmäßig. Bei einer abgelaufenen Tipico-Sitzung melden Sie sich im App-Profil an.
 2. **Spieltag** wechselt zwischen gespeicherten Tagen und filtert nach Liga. Weitere Tage lassen sich unten in der Übersicht laden.
 3. Die App beginnt die heutigen ausgewählten Spiele selbstständig. Für andere Tage oder den manuellen Start verwenden Sie „Auswahl analysieren“. Es laufen höchstens zwei Spiele und vier KI-Aufträge gleichzeitig.
 4. Die nummerierten Felder zeigen den Fortschritt. Grün bedeutet fertig, Gelb laufend und Rot fehlgeschlagen. Für die spätere Runde 4 steht die erste oder letzte Prüfzeit direkt bei der Partie.
@@ -180,7 +180,7 @@ Der rote **NOT-AUS**-Knopf oben rechts ist auf jedem Bildschirm sichtbar.
 
 | Bildschirm | Inhalt |
 |---|---|
-| **Übersicht** | Heutige Partien, nächster Abruf, letzter Takt, Chrome, KI-Brücke, Analysten, Login-Status, Kontostand, Limits und Datumsauswahl. |
+| **Übersicht** | Kalender ±15 Tage mit Länderflaggen, heutige Partien, nächster Abruf, letzter Takt, Chrome, KI-Brücke, Analysten, Login-Status, Kontostand, Limits und Datumsauswahl. |
 | **Spieltag** | Ein Spiel pro Zeile: Anpfiff, Liga, Paarung, Runden-Fortschritt, Konsens 1/X/2, bester Edge mit Tipp, Ampel mit Grund, Countdown bis zum Wettfenster. Sortierbar nach Anpfiff und Edge. |
 | **Tipps & Kombis** | Für jedes analysierte Spiel der Prognose-Tipp (wahrscheinlichster Ausgang) mit Stufe stark/solide/offen, Konsens, Tipico-Quote, fairer Marktwahrscheinlichkeit, Edge und doppelter Chance. „Value“ markiert Tipps, bei denen zusätzlich alle Ampel-Regeln erfüllt sind. Darüber bis zu drei Kombi-Vorschläge. „Tipp auf den Wettzettel“ legt den Prognose-Tipp mit einer Mindestquote von 2 % unter der aktuellen Tipico-Quote ab; nicht grüne Tipps werden als „Übersteuert“ geloggt. |
 | **Spieldetail** | Startelfen mit Quelle und Stand, laufende Antworten, Quoten mit Uhrzeit, Zahlen von Claude und Gemini, Konsens, Edge, Streuung, Regel-Check und Chatverläufe. Hier lassen sich Quoten und Ergebnisse eintragen und Spiele auf den Wettzettel legen. |
