@@ -81,6 +81,7 @@ fruehquoten:
   tipico_ab_std: 36              # Tipico erst ab … Stunden vor Anpfiff lesen (schont das Tipico-Konto)
   tipico_intervall_std: 12       # danach alle … Stunden
   pause_sek: 60                  # Pause zwischen zwei Abfragen
+  hintergrund: true              # Tabs im Hintergrund öffnen (kommen nicht nach vorn)
   alarm_pp: 4.0                  # Markierung ab dieser Bewegung der fairen Wahrscheinlichkeit (Prozentpunkte)
 
 # Tagesprogramm bis zur manuellen Bestätigung. Erteilt niemals einen Wettauftrag.

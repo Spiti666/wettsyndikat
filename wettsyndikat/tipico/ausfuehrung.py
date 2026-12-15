@@ -251,9 +251,9 @@ class TipicoAusfuehrung:
         return pruefen
 
     # -- Lesende Hilfen -------------------------------------------------------------
-    async def lese_quoten(self, spiel: dict) -> dict | None:
+    async def lese_quoten(self, spiel: dict, *, hintergrund: bool = False) -> dict | None:
         """Tipico-Quote für das Datenpaket (nur lesen, nichts anklicken außer Navigation)."""
-        page = await self.chrome.neue_seite()
+        page = await self.chrome.neue_seite(hintergrund=hintergrund)
         try:
             seite = TipicoSeite(page, self.cfg, self.db, self.notaus, self.teams, spiel_id=spiel["id"])
             await seite.gehe_zu(self.cfg.sel("tipico.start_url"))

@@ -120,12 +120,15 @@ class Chrome:
         assert self.context is not None
         return self.context
 
-    async def neue_seite(self, desktop: bool = True) -> Page:
+    async def neue_seite(self, desktop: bool = True, hintergrund: bool = False) -> Page:
         """Öffnet einen neuen Tab im Nutzer-Chrome (nie alte Tabs übernehmen). ``desktop``: feste
-        Desktop-Breite, damit Seiten wie Tipico nicht in die mobile Ansicht (eingeklappter Wettschein) fallen."""
+        Desktop-Breite, damit Seiten wie Tipico nicht in die mobile Ansicht (eingeklappter Wettschein) fallen.
+        ``hintergrund``: Tab öffnet, ohne nach vorn zu kommen (für Abfragen nebenbei, z. B. Frühquoten)."""
         self.notaus.pruefen()
         ctx = await self.sicher_verbunden()
-        page = await ctx.new_page()
+        page = await self._hintergrund_tab(ctx) if hintergrund else None
+        if page is None:
+            page = await ctx.new_page()
         if desktop:
             try:
                 await page.set_viewport_size({"width": 1400, "height": 1000})
@@ -134,6 +137,38 @@ class Chrome:
         self._eigene.add(page)
         page.on("close", lambda p: self._eigene.discard(p))
         return page
+
+    async def _hintergrund_tab(self, ctx: BrowserContext) -> Page | None:
+        """Neuer Tab per CDP mit ``background: true`` – Chrome holt ihn nicht in den Vordergrund.
+        Klappt das nicht, gibt es ``None`` und der Aufrufer öffnet einen normalen Tab."""
+        sitzung = None
+        try:
+            sitzung = await self.browser.new_browser_cdp_session()
+            vorher = set(ctx.pages)
+            ziel = (await sitzung.send("Target.createTarget", {"url": "about:blank", "background": True}))["targetId"]
+            for _ in range(50):                      # bis zu 10 s, bis Playwright den Tab kennt
+                for page in ctx.pages:
+                    if page in vorher or page in self._eigene or page.is_closed():
+                        continue
+                    s2 = await ctx.new_cdp_session(page)
+                    try:
+                        info = (await s2.send("Target.getTargetInfo"))["targetInfo"]
+                    finally:
+                        await s2.detach()
+                    if info.get("targetId") == ziel:
+                        return page
+                await asyncio.sleep(0.2)
+            await sitzung.send("Target.closeTarget", {"targetId": ziel})   # nicht zuordenbar: wieder schließen
+            return None
+        except Exception as ex:  # noqa: BLE001
+            log.info("Hintergrund-Tab nicht möglich (%s) – normaler Tab", ex)
+            return None
+        finally:
+            if sitzung is not None:
+                try:
+                    await sitzung.detach()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def vorhandener_tab(self, host: str) -> Page | None:
         """Ein bereits offener Tab des Nutzers für diese Seite (oder None)."""

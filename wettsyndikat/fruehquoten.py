@@ -141,13 +141,14 @@ class Fruehquoten:
         ergebnis = None
         try:
             if art == "referenz":
-                ergebnis = await self.app.oddsportal.referenzquote(s["liga"], s["heim"], s["auswaerts"], s["anpfiff"])
+                ergebnis = await self.app.oddsportal.referenzquote(s["liga"], s["heim"], s["auswaerts"], s["anpfiff"],
+                                                                   hintergrund=bool(self._e("hintergrund", True)))
                 if ergebnis:
                     self.db.speichere_quoten(s["id"], "referenz", ergebnis["quoten"], anbieter=ergebnis["anbieter"],
                                              quelle=ergebnis["quelle"], anlass=ANLASS, zeit=ergebnis["zeit"])
                     bewegung_pruefen(self.db, self.cfg, s["id"])
             else:
-                ergebnis = await self.app.tipico.lese_quoten(s)
+                ergebnis = await self.app.tipico.lese_quoten(s, hintergrund=bool(self._e("hintergrund", True)))
                 if ergebnis:
                     self.db.speichere_quoten(s["id"], "tipico", ergebnis["quoten"], anbieter="Tipico",
                                              quelle=ergebnis["quelle"], anlass=ANLASS, zeit=ergebnis["zeit"])

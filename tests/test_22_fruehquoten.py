@@ -45,7 +45,8 @@ def test_schritt_speichert_fruehquote_und_markiert_bewegung(cfg, db):
     a.fruehquoten.vorausladen = _nichts
 
     class Op:
-        async def referenzquote(self, liga, heim, gast, anpfiff):
+        async def referenzquote(self, liga, heim, gast, anpfiff, hintergrund=False):
+            assert hintergrund                                       # Frühquoten öffnen Tabs im Hintergrund
             return {"quoten": {"1": 1.80, "X": 3.70, "2": 4.60}, "anbieter": "Pinnacle", "quelle": "oddsportal.com",
                     "zeit": zeit.iso(zeit.jetzt())}
     a.oddsportal = Op()

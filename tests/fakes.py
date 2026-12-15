@@ -112,5 +112,5 @@ class FakeTipico:
     def __init__(self):
         self.quoten = dict(TIPICO)
 
-    async def lese_quoten(self, spiel):
+    async def lese_quoten(self, spiel, **kw):
         return {"quoten": dict(self.quoten), "quelle": "tipico.de", "zeit": zeit.iso(zeit.jetzt())}

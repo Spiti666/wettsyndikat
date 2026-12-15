@@ -120,7 +120,8 @@ class Oddsportal:
             slugs.reverse()
         return f"{liga_url.rstrip('/')}/{slugs[0]}-{slugs[1]}-{event_id}/"
 
-    async def referenzquote(self, liga: str, heim: str, auswaerts: str, anpfiff: str) -> dict | None:
+    async def referenzquote(self, liga: str, heim: str, auswaerts: str, anpfiff: str, *,
+                            hintergrund: bool = False) -> dict | None:
         """Liefert {"quoten": {"1","X","2"}, "anbieter", "quelle", "zeit", "url"} oder None."""
         ev = await self.finde_event(liga, heim, auswaerts, anpfiff)
         if not ev:
@@ -128,7 +129,7 @@ class Oddsportal:
             return None
         if ev.get("event_id") is None:
             return None
-        page = await self.chrome.neue_seite()
+        page = await self.chrome.neue_seite(hintergrund=hintergrund)
         try:
             # 1. Liga-Seite im Chrome öffnen und den echten Spiel-Link (mit Event-ID) nehmen
             await page.goto(ev["liga_url"], wait_until="domcontentloaded", timeout=45000)
