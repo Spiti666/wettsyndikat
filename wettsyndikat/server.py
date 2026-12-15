@@ -111,6 +111,44 @@ def erstelle_app(app_kern: App | None = None) -> FastAPI:
             raise AppFehler("Ungültiges Datum")
         return await kern.spieltag_laden(d)
 
+    @api.post("/api/spieltage/laden")
+    async def spieltage_laden(daten: dict = Body(...)):
+        try:
+            von, bis = date.fromisoformat(daten.get("von") or ""), date.fromisoformat(daten.get("bis") or "")
+        except ValueError:
+            raise AppFehler("Ungültiges Datum")
+        return await kern.spieltage_laden(von, bis)
+
+    @api.get("/api/team")
+    async def team(name: str):
+        return await kern.team(name)
+
+    @api.get("/api/tagesbericht")
+    async def tagesbericht():
+        return kern.tagesbericht()
+
+    @api.get("/api/sicherungen")
+    async def sicherungen():
+        return kern.sicherungen()
+
+    @api.post("/api/sicherungen/anlegen")
+    async def sicherung_anlegen():
+        return await asyncio.to_thread(kern.sicherung_anlegen)
+
+    @api.post("/api/sicherungen/wiederherstellen")
+    async def sicherung_wiederherstellen(daten: dict = Body(...)):
+        if daten.get("bestaetigt") is not True:
+            raise AppFehler("Wiederherstellen muss ausdrücklich bestätigt werden")
+        return await asyncio.to_thread(kern.sicherung_wiederherstellen, str(daten.get("name") or ""))
+
+    @api.post("/api/tipico/selbsttest")
+    async def tipico_selbsttest():
+        return await kern.tipico_selbsttest()
+
+    @api.get("/api/tipico/selbsttest")
+    async def tipico_selbsttest_stand():
+        return kern.db.zustand("tipico_selbsttest") or {}
+
     @api.get("/api/spieltag")
     async def spieltag(datum: str | None = None):
         return kern.spieltag(datum)

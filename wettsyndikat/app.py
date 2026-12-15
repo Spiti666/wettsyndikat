@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 import httpx
 
-from . import ampel, auswertung, historie, kombibuch, tipps, zeit
+from . import ampel, auswertung, historie, kombibuch, sicherung, tipps, zeit
 from . import rechnung as R
 from .adapter import AdapterFehler, erzeuge_adapter
 from . import ki
@@ -297,7 +297,7 @@ class App:
         datum = datum or self.db.zustand("spieltag") or zeit.heute_lokal().isoformat()
         aus = []
         start_fenster = self.cfg.f("wettfenster.start_minuten_vor_anpfiff")
-        opts = tipps.optionen(self.db, self.cfg)
+        opts_je_liga: dict[str, dict] = {}
         knapp_ab = float(self.cfg.e("regeln.knapp_ab_edge", 0.0) or 0.0)
         for s in self.db.spiele_am(datum):
             b = self.db.letzte_bewertung(s["id"])
@@ -324,7 +324,7 @@ class App:
                 "bester_tipp": d.get("bester_tipp"),
                 "bester_edge": d.get("bester_edge"),
                 "empfehlung": d.get("empfehlung"),
-                "prognose": tipps.prognose(d, **opts),
+                "prognose": tipps.prognose(d, **opts_je_liga.setdefault(s["liga"], tipps.optionen(self.db, self.cfg, s["liga"]))),
                 "ampel": b["ampel"] if b else ("gelb" if s["analyse_status"] != "neu" else None),
                 "code": b["code"] if b else None,
                 "grund": b["grund"] if b else ("Analyse noch nicht gestartet" if s["analyse_status"] == "neu" else None),
@@ -357,6 +357,49 @@ class App:
             "max_einsatz": self.cfg.f("grenzen.max_einsatz"),
             "modell_gewicht": tipps.optionen(self.db, self.cfg)["modell_gewicht"],
         }
+
+    def taegliche_pflege(self) -> None:
+        """Einmal am Tag: Datenbank sichern und (im Hintergrund) die Spielzeiten für Elo und Ligaprofil auffrischen."""
+        sicherung.taeglich(self.db)
+        heute = zeit.heute_lokal().isoformat()
+        if (not self.cfg.e("zusatzdaten.historie_auffrischen", True) or self.db.zustand("historie_datum") == heute
+                or getattr(self, "_historie_aufgabe", None)):
+            return
+
+        def auffrischen() -> None:
+            for liga in (self.cfg.sel("historie.ligen") or {}):
+                try:
+                    historie.lade(self.cfg, liga)
+                except Exception as ex:  # noqa: BLE001
+                    log.info("Historie %s nicht aufgefrischt: %s", liga, ex)
+
+        async def lauf() -> None:
+            try:
+                await asyncio.to_thread(auffrischen)
+                self.db.setze_zustand("historie_datum", heute)
+            finally:
+                self._historie_aufgabe = None
+
+        try:
+            self._historie_aufgabe = asyncio.get_running_loop().create_task(lauf())
+        except RuntimeError:
+            self._historie_aufgabe = None
+
+    def sicherungen(self) -> dict:
+        return {"liste": sicherung.liste(), "letzte": self.db.zustand("sicherung_datum"), "ordner": str(sicherung.ORDNER)}
+
+    def sicherung_anlegen(self) -> dict:
+        return sicherung.sichern(self.db, zusatz="manuell")
+
+    def sicherung_wiederherstellen(self, name: str) -> dict:
+        if self.analyse.aufgaben and any(not t.done() for t in self.analyse.aufgaben.values()):
+            raise AppFehler("Während Analysen laufen, kann keine Sicherung zurückgespielt werden.")
+        try:
+            return sicherung.wiederherstellen(self.db, name)
+        except FileNotFoundError:
+            raise AppFehler("Sicherung nicht gefunden", 404)
+        except ValueError as ex:
+            raise AppFehler(str(ex))
 
     def kombis_merken(self) -> None:
         """Zeitplan: Kombi-Vorschläge der kommenden Spieltage als Papier-Kombis mitschreiben."""
@@ -400,7 +443,227 @@ class App:
                 "letzte_pruefung": self.zeitplan.letzte_pruefung.get(spiel_id), "aufstellung": elf,
                 "chats": chats, "pakete": pakete, "quoten": quoten, "wetten": wetten, "protokoll": prot,
                 "laeuft": self.analyse.laeuft(spiel_id), "fortschritt": self._fortschritt(spiel_id, bool(s["kaltstart"])),
-                "regel_texte": ampel.REGEL_TEXT}
+                "regel_texte": ampel.REGEL_TEXT, "verlauf": self.verlauf(spiel_id)}
+
+    def verlauf(self, spiel_id: str) -> dict:
+        """Wie sich die Einschätzung von Runde zu Runde und die Quoten bis zum Anpfiff bewegt haben."""
+        reihenfolge = ["1", "1+4", "2", "2+3", "3", "4"]
+        gewichte = {m: float(self.cfg.e(f"konsens.gewichte.{m}", 1.0) or 0.0) for m in MODELLE}
+        je_runde: dict[str, dict[str, dict]] = {}
+        for r in self.db.runden_von(spiel_id):
+            if r["modell"] in MODELLE and r["status"] == "fertig" and r["gueltig"] and r["datenblock"]:
+                try:
+                    je_runde.setdefault(r["runde"], {})[r["modell"]] = ampel._anteile(json.loads(r["datenblock"]))  # noqa: SLF001
+                except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                    continue
+        runden = []
+        for rd in sorted(je_runde, key=lambda x: reihenfolge.index(x) if x in reihenfolge else 99):
+            m = je_runde[rd]
+            g = {k: gewichte.get(k, 0.0) for k in m}
+            summe = sum(g.values()) or float(len(m))
+            konsens = {a: sum((g[k] if sum(g.values()) else 1.0) * m[k][a] for k in m) / summe for a in R.AUSGAENGE}
+            runden.append({"runde": rd, "modelle": m, "konsens": konsens})
+        quoten = {"tipico": [], "fair": []}
+        for q in self.db.alle("SELECT * FROM quoten WHERE spiel_id=? ORDER BY zeit, id", (spiel_id,)):
+            if q["q1"] is None:
+                continue
+            werte = {"1": q["q1"], "X": q["qx"], "2": q["q2"]}
+            if q["art"] == "tipico":
+                quoten["tipico"].append({"zeit": q["zeit"], "anlass": q["anlass"], **werte})
+            else:
+                try:
+                    quoten["fair"].append({"zeit": q["zeit"], "anlass": q["anlass"], "anbieter": q["anbieter"],
+                                           **R.faire_wahrscheinlichkeiten(werte)})
+                except (TypeError, ValueError, ZeroDivisionError):
+                    continue
+        return {"runden": runden, "quoten": quoten}
+
+    async def team(self, name: str) -> dict:
+        """Teamseite: Tabelle und Form (FotMob), Elo, Belastung, alle analysierten Spiele und die Trefferquote der Tipps."""
+        spiele = self.db.alle("SELECT * FROM spiele WHERE heim=? OR auswaerts=? ORDER BY anpfiff DESC", (name, name))
+        if not spiele:
+            raise AppFehler("Zu diesem Team gibt es noch keine Spiele", 404)
+        liga = spiele[0]["liga"]
+        zeilen, treffer, mit_erg, abw_kons, abw_modell = [], 0, 0, [], []
+        naechstes = None
+        for s in spiele:
+            heim = s["heim"] == name
+            b = self._bewertung(s) if s["analyse_status"] != "neu" else None
+            d = b["daten"] if b else {}
+            pg = d.get("prognose") or {}
+            team_ausgang = "1" if heim else "2"
+            kons, fair = d.get("konsens") or {}, d.get("fair") or {}
+            mp = (d.get("modell") or {}).get("p") or {}
+            if kons.get(team_ausgang) is not None and fair.get(team_ausgang) is not None:
+                abw_kons.append(float(kons[team_ausgang]) - float(fair[team_ausgang]))
+            if mp.get(team_ausgang) is not None and fair.get(team_ausgang) is not None:
+                abw_modell.append(float(mp[team_ausgang]) - float(fair[team_ausgang]))
+            getroffen = None
+            if s["ergebnis"] and pg.get("tipp"):
+                getroffen = pg["tipp"] == s["ergebnis"]
+                mit_erg += 1
+                treffer += getroffen
+            if s["ergebnis"] is None and zeit.minuten_bis(s["anpfiff"]) > 0:
+                naechstes = s
+            zeilen.append({"id": s["id"], "datum": s["datum"], "anpfiff": s["anpfiff"], "liga": s["liga"], "heim": heim,
+                           "gegner": s["auswaerts"] if heim else s["heim"], "endstand":
+                           f"{s['tore_heim']}:{s['tore_auswaerts']}" if s["tore_heim"] is not None else None,
+                           "ergebnis": s["ergebnis"], "team_ergebnis": None if not s["ergebnis"] else
+                           ("S" if s["ergebnis"] == team_ausgang else "U" if s["ergebnis"] == "X" else "N"),
+                           "tipp": pg.get("tipp"), "stufe": pg.get("stufe"), "getroffen": getroffen,
+                           "p_team": kons.get(team_ausgang), "fair_team": fair.get(team_ausgang),
+                           "anzeige": ampel.anzeige(b["ampel"], b["code"], {**d, "grund": b["grund"]},
+                                                    float(self.cfg.e("regeln.knapp_ab_edge", 0.0) or 0.0)) if b else None})
+        tabelle = None
+        try:
+            tab = self.fotmob.tabelle(await self.fotmob.liga(liga))
+            row = next((r for r in (tab.get("all") or {}).values() if self.teams.gleich(str(r.get("name", "")), name)), None)
+            if row:
+                tid = str(row.get("id"))
+                form = [{"S": "S", "W": "S", "D": "U", "L": "N"}.get(f.get("resultString"), "?")
+                        for f in (tab.get("teamForm") or {}).get(tid) or []]
+                xg = (tab.get("xg") or {}).get(tid) or {}
+                tabelle = {"platz": row.get("idx"), "punkte": row.get("pts"), "spiele": row.get("played"),
+                           "tore": row.get("scoresStr"), "tordifferenz": row.get("goalConDiff"), "form": form,
+                           "xg": xg.get("xg"), "xga": xg.get("xgConceded"), "team_id": tid, "teams": len(tab.get("all") or {})}
+        except Exception as ex:  # noqa: BLE001
+            log.info("Teamseite: Tabelle nicht lesbar: %s", ex)
+        elo_wert = None
+        st = historie.elo_stand(self.cfg, liga)
+        if st:
+            rang = sorted(st["wertung"].items(), key=lambda kv: kv[1], reverse=True)
+            for i, (t, w) in enumerate(rang, 1):
+                if self.teams.gleich(t, name):
+                    elo_wert = {"wert": w, "rang": i, "teams": len(rang)}
+                    break
+        belastung = None
+        if naechstes:
+            paket = ampel._paket_json(self.db, naechstes["id"])  # noqa: SLF001
+            belastung = (paket.get("belastung") or {}).get("heim" if naechstes["heim"] == name else "auswaerts")
+        return {"name": name, "liga": liga, "tabelle": tabelle, "elo": elo_wert, "belastung": belastung,
+                "naechstes": {"id": naechstes["id"], "gegner": naechstes["auswaerts"] if naechstes["heim"] == name else naechstes["heim"],
+                              "anpfiff": naechstes["anpfiff"], "heim": naechstes["heim"] == name} if naechstes else None,
+                "spiele": zeilen, "tipps": {"mit_ergebnis": mit_erg, "getroffen": treffer,
+                                            "trefferquote": treffer / mit_erg if mit_erg else None},
+                "abweichung": {"analysten": R.mittel(abw_kons), "modell": R.mittel(abw_modell), "spiele": len(abw_kons)}}
+
+    def tagesbericht(self) -> dict:
+        """Morgenkarte: heute geplante Spiele, gestrige Bilanz, KI-Läufe und Warnungen."""
+        heute = zeit.heute_lokal()
+        gestern = (heute - timedelta(days=1)).isoformat()
+        h = heute.isoformat()
+        spiele_heute = self.db.spiele_am(h)
+        je_liga: dict[str, int] = {}
+        for s in spiele_heute:
+            je_liga[s["liga"]] = je_liga.get(s["liga"], 0) + 1
+        offen = [s for s in spiele_heute if s["analyse_status"] == "neu" and s["ausgewaehlt"]]
+        kommende = sorted((s for s in spiele_heute if zeit.minuten_bis(s["anpfiff"]) > 0), key=lambda s: s["anpfiff"])
+        plan = None
+        k = getattr(self, "_kalender_cache", None)
+        if k:
+            tag = (k[2] or {}).get(h) or {}
+            plan = sum(v["anzahl"] for v in tag.values())
+        # Gestern
+        g_spiele = self.db.spiele_am(gestern)
+        tipps_g = []
+        for s in g_spiele:
+            b = self._bewertung(s)
+            pg = (b["daten"].get("prognose") if b else None) or {}
+            if s["ergebnis"] and pg.get("tipp"):
+                tipps_g.append(pg["tipp"] == s["ergebnis"])
+        wetten_g = self.db.alle("SELECT w.* FROM wetten w JOIN spiele s ON s.id=w.spiel_id WHERE s.datum=? AND w.probelauf=0 "
+                                "AND w.status='platziert'", (gestern,))
+        kombis_g = self.db.alle("SELECT status, gewinn_voll FROM papier_kombis WHERE datum=? AND status != 'offen'", (gestern,))
+        ki = auswertung.ki_laufzeit(self.db, von=gestern, bis=h)
+        warnungen = []
+        unklar = len(self.db.wetten_mit_status("unklar"))
+        if unklar:
+            warnungen.append(f"{unklar} Wette(n) mit unklarem Ausgang – unter Ausführung prüfen")
+        st = limit_status(self.db, self.cfg)
+        if st.gesperrt:
+            warnungen.append(f"Limit greift: {st.grund}")
+        letzte_sicherung = max([x["datum"] for x in sicherung.liste()] + [self.db.zustand("sicherung_datum") or ""]) or None
+        if letzte_sicherung not in (h, gestern):
+            warnungen.append("Seit mehr als einem Tag keine Datenbank-Sicherung")
+        fehl = [m for m in ki["modelle"] if m["fehlgeschlagen"]]
+        for m in fehl:
+            warnungen.append(f"{m['name']}: {m['fehlgeschlagen']} fehlgeschlagene Runde(n) seit gestern"
+                             + (f", davon {m['limit']} wegen Limit" if m["limit"] else ""))
+        if not self.chrome.verbunden:
+            warnungen.append("Chrome ist nicht verbunden")
+        warn_prot = self.db.wert("SELECT COUNT(*) FROM protokoll WHERE stufe='warnung' AND zeit >= ?",
+                                 (zeit.iso(zeit.jetzt() - timedelta(hours=24)),)) or 0
+        selbsttest = self.db.zustand("tipico_selbsttest")
+        if selbsttest and any(not x.get("ok") for x in selbsttest.get("ligen", [])):
+            warnungen.append("Tipico-Selbsttest: " + ", ".join(x["liga"] for x in selbsttest["ligen"] if not x.get("ok"))
+                             + " nicht in Ordnung")
+        return {
+            "datum": h,
+            "heute": {"spiele": len(spiele_heute), "geplant": plan, "je_liga": je_liga, "noch_offen": len(offen),
+                      "naechster_anpfiff": kommende[0]["anpfiff"] if kommende else None,
+                      "naechstes_spiel": f"{kommende[0]['heim']} – {kommende[0]['auswaerts']}" if kommende else None},
+            "gestern": {"datum": gestern, "spiele": len(g_spiele), "tipps": len(tipps_g), "tipps_getroffen": sum(tipps_g),
+                        "wetten": len(wetten_g), "gewinn": round(sum(float(w["gewinn"] or 0) for w in wetten_g), 2),
+                        "kombis": len(kombis_g), "kombis_gewonnen": sum(1 for x in kombis_g if x["status"] == "gewonnen"),
+                        "kombis_gewinn": round(sum(float(x["gewinn_voll"] or 0) for x in kombis_g), 2)},
+            "ki": {"laeufe": ki["laeufe"], "modelle": ki["modelle"]},
+            "warnungen": warnungen, "warnungen_protokoll": warn_prot,
+            "sicherung": letzte_sicherung,
+        }
+
+    def _bewertung(self, s: dict) -> dict | None:
+        """Letzte gespeicherte Bewertung – bei analysierten Spielen notfalls jetzt berechnet."""
+        b = self.db.letzte_bewertung(s["id"])
+        if b is None and s["analyse_status"] != "neu":
+            try:
+                ampel.bewerte(self.db, self.cfg, s["id"])
+                b = self.db.letzte_bewertung(s["id"])
+            except Exception:  # noqa: BLE001
+                b = None
+        return b
+
+    async def spieltage_laden(self, von: date, bis: date) -> dict:
+        """Mehrere Tage auf einmal laden (z. B. das Wochenende) – nur Tage, an denen laut Spielplan gespielt wird."""
+        if bis < von:
+            von, bis = bis, von
+        if (bis - von).days > 9:
+            raise AppFehler("Höchstens zehn Tage auf einmal laden")
+        plan = None
+        try:
+            k = await self.kalender()
+            plan = {t["datum"]: t["anzahl"] for t in k["tage"]} if not k.get("fehler") else None
+        except Exception:  # noqa: BLE001
+            plan = None
+        aus = []
+        tag = von
+        while tag <= bis:
+            self.notaus.pruefen()
+            d = tag.isoformat()
+            if plan is not None and d in plan and not plan[d]:
+                aus.append({"datum": d, "anzahl": 0, "uebersprungen": True})
+            else:
+                try:
+                    aus.append({"datum": d, "anzahl": len(await self.spieltag_laden(tag))})
+                except (NotAusAktiv, asyncio.CancelledError):
+                    raise
+                except Exception as ex:  # noqa: BLE001 – ein Tag darf die anderen nicht aufhalten
+                    aus.append({"datum": d, "anzahl": 0, "fehler": getattr(ex, "text", None) or str(ex)[:200]})
+            tag += timedelta(days=1)
+        return {"tage": aus, "gesamt": sum(t["anzahl"] for t in aus)}
+
+    async def tipico_selbsttest(self) -> dict:
+        self.notaus.pruefen()
+        if not self.chrome.verbunden and not await self.chrome.verbinden():
+            raise AppFehler("Chrome ist nicht verbunden – Selbsttest nicht möglich")
+        spiele = {}
+        for liga in (self.cfg.sel("tipico.liga_urls") or {}):
+            spiele[liga] = next((s for s in self.db.alle(
+                "SELECT * FROM spiele WHERE liga=? AND ergebnis IS NULL ORDER BY anpfiff", (liga,))
+                if zeit.minuten_bis(s["anpfiff"]) > 30), None)
+        ligen = await self.tipico.selbsttest(spiele)
+        erg = {"zeit": jetzt_utc(), "ligen": ligen, "ok": all(x.get("ok") for x in ligen)}
+        self.db.setze_zustand("tipico_selbsttest", erg)
+        return erg
 
     def quoten_manuell(self, spiel_id: str, art: str, q: dict) -> None:
         if art not in ("referenz", "tipico"):
@@ -454,7 +717,7 @@ class App:
         if self.db.eine("SELECT id FROM wetten WHERE spiel_id=? AND status='entwurf'", (spiel_id,)):
             raise AppFehler("Dieses Spiel liegt schon auf dem Wettzettel (höchstens eine Wette pro Spiel)")
         bew = ampel.bewerte(self.db, self.cfg, spiel_id) if s["analyse_status"] != "neu" else {"ampel": None}
-        pg = tipps.prognose(bew, **tipps.optionen(self.db, self.cfg)) if prognose else None
+        pg = tipps.prognose(bew, **tipps.optionen(self.db, self.cfg, s["liga"])) if prognose else None
         if prognose and not pg:
             raise AppFehler("Für dieses Spiel liegt noch kein Prognose-Tipp vor")
         if bew.get("ampel") != "gruen" and not uebersteuern and not pg:

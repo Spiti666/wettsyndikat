@@ -177,6 +177,7 @@ const ROUTEN = {
   logbuch: { render: renderLogbuch, auto: false },
   auswertung: { render: renderAuswertung, auto: false },
   einstellungen: { render: renderEinstellungen, auto: false },
+  team: { render: renderTeam, auto: false },
 };
 function aktuelleRoute() {
   const h = location.hash.replace(/^#\/?/, "") || "start";
@@ -319,6 +320,51 @@ function kalenderVerbinden() {
     }
   });
 }
+// „Wochenende“: Freitag bis Montag – ab heute, falls schon Fr–Mo, sonst das kommende
+function wochenende(heute) {
+  const d = new Date(heute + "T12:00:00"), tag = d.getDay();   // 0 = So … 5 = Fr, 6 = Sa
+  const start = new Date(d);
+  if (![5, 6, 0, 1].includes(tag)) start.setDate(d.getDate() + (5 - tag));
+  const ende = new Date(start);
+  while (ende.getDay() !== 1) ende.setDate(ende.getDate() + 1);
+  const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  return [iso(start), iso(ende)];
+}
+const wochenendeText = heute => { const [a, b] = wochenende(heute); return `Lädt ${tagesdatum(a)} bis ${tagesdatum(b)} – nur Tage mit Spielen`; };
+
+// Tagesbericht (oben in der Übersicht), höchstens jede Minute neu geholt
+let TAGESBERICHT = null, berichtHolt = false;
+async function tagesberichtHolen() {
+  if (berichtHolt || (TAGESBERICHT && Date.now() - TAGESBERICHT.geholt < 60000 && TAGESBERICHT.datum === STATUS.heute)) return;
+  berichtHolt = true;
+  try {
+    const r = await api("GET", "/api/tagesbericht");
+    if (r.ok) TAGESBERICHT = { ...r.daten, geholt: Date.now() };
+  } finally { berichtHolt = false; }
+  const ziel = $("#tagesbericht");
+  if (ziel) ziel.outerHTML = tagesberichtHtml();
+}
+function tagesberichtHtml() {
+  const t = TAGESBERICHT;
+  if (!t) return `<section class="karte tagesbericht" id="tagesbericht"><h2>Tagesbericht</h2><p class="leise klein">Lade …</p></section>`;
+  const h = t.heute, g = t.gestern;
+  const ligen = Object.entries(h.je_liga).sort((a, b) => ligaReihe(a[0]) - ligaReihe(b[0])).map(([l, n]) => `${ligaChip(l)} ${n}`).join(" ");
+  const fehl = t.ki.modelle.reduce((a, m) => a + m.fehlgeschlagen, 0);
+  return `<section class="karte tagesbericht" id="tagesbericht"><div class="zeile zwischen"><h2>Tagesbericht</h2>
+      <span class="klein leise">${t.sicherung ? `Sicherung ${t.sicherung === t.datum ? "heute" : esc(t.sicherung)}` : "noch keine Sicherung"}</span></div>
+    <div class="bericht">
+      <div><h3>Heute</h3><div class="kennzahl">${h.spiele}${h.geplant != null && h.geplant > h.spiele ? `<small class="leise"> / ${h.geplant} geplant</small>` : ""}</div>
+        <div class="klein">${ligen || '<span class="leise">kein Spiel geladen</span>'}</div>
+        <div class="klein leise">${h.noch_offen ? `${h.noch_offen} noch nicht analysiert · ` : ""}${h.naechster_anpfiff ? `nächster Anpfiff ${uhr(h.naechster_anpfiff, false)}: ${esc(h.naechstes_spiel)}` : "keine Anpfiffe mehr"}</div></div>
+      <div><h3>Gestern</h3><div class="kennzahl">${g.tipps ? `${g.tipps_getroffen}/${g.tipps}` : "–"}<small class="leise"> Tipps</small></div>
+        <div class="klein">${g.wetten ? `Wetten: <b class="${g.gewinn > 0 ? "ok" : g.gewinn < 0 ? "nok" : ""}">${euro(g.gewinn)}</b> aus ${g.wetten}` : "keine echte Wette"}
+          ${g.kombis ? ` · Papier-Kombis ${g.kombis_gewonnen}/${g.kombis} (${euro(g.kombis_gewinn)} je 1 €)` : ""}</div></div>
+      <div><h3>KI seit gestern</h3><div class="kennzahl">${t.ki.laeufe}<small class="leise"> Läufe</small></div>
+        <div class="klein">${t.ki.modelle.map(m => `${esc(m.name)} Ø ${m.dauer_mittel != null ? dauer(m.dauer_mittel / 60) : "–"}${m.fehlgeschlagen ? ` · <span class="nok">${m.fehlgeschlagen} Fehler</span>` : ""}`).join(" · ") || '<span class="leise">keine</span>'}</div></div>
+    </div>
+    ${t.warnungen.length ? `<ul class="warnliste klein">${t.warnungen.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : `<p class="klein ok">Keine Warnungen.${fehl ? "" : ""}</p>`}
+  </section>`;
+}
 function prueftext(s) {
   if (s.ergebnis) return `Endstand ${s.tore_heim} : ${s.tore_auswaerts}`;
   if (s.analyse_status === "fehler" || s.analyse_status === "unvollstaendig") return s.hinweis || "Analyse prüfen";
@@ -422,6 +468,7 @@ async function renderStart() {
     <div class="seitentitel"><h1>${esc(tagesdatum(s.heute))}</h1>${datumswahl(s.heute)}</div>
     <div class="uebersicht">
       <div class="hauptspalte">
+        ${tagesberichtHtml()}
         ${vorschau(spiele)}
         ${betrieb(s)}
         <section class="karte liste">
@@ -435,13 +482,31 @@ async function renderStart() {
         </section>
         <div class="karte zeile zwischen"><div><h2>Spieltag laden</h2><span class="klein leise" title="${esc(Object.keys(LIGEN).join(", "))}">${Object.values(LIGEN).map(v => v[0]).join(" · ")} · FotMob</span></div>
           <div class="zeile"><input type="date" id="datum" aria-label="Datum des Spieltags" value="${esc(wahlDatum || s.heute)}">
-          <button class="btn primaer" id="laden">Spieltag laden</button></div></div>
+          <button class="btn primaer" id="laden">Spieltag laden</button>
+          <button class="btn" id="wochenende" title="${esc(wochenendeText(s.heute))}">Wochenende laden</button></div></div>
       </div>
       ${systemkarte(s)}
     </div>`;
   tageVerbinden();
   kalenderVerbinden();
   kalenderHolen();
+  tagesberichtHolen();
+  $("#wochenende").onclick = async e => {
+    const [von, bis] = wochenende(s.heute);
+    aktionAktiv = true;
+    e.currentTarget.disabled = true;
+    e.currentTarget.textContent = "Lade Fr–Mo …";
+    try {
+      const r2 = await aktion("POST", "/api/spieltage/laden", { von, bis });
+      if (r2.ok) {
+        const t = r2.daten.tage.filter(x => x.anzahl);
+        toast(`${r2.daten.gesamt} Spiele an ${t.length} Tagen geladen${r2.daten.tage.some(x => x.fehler) ? " – ein Tag mit Fehler, siehe Protokoll" : ""}`);
+        KALENDER = null;
+        if (t.length) { wahlDatum = t[0].datum === STATUS.heute ? null : t[0].datum; location.hash = "#/spieltag"; }
+        else render(true);
+      }
+    } finally { aktionAktiv = false; }
+  };
   $("#heute-zeigen").onclick = () => { wahlDatum = null; ligaFilter = ""; };
   $("#datum").onchange = e => { wahlDatum = e.target.value || null; };
   const ausfuehren = (id, url, text) => {
@@ -656,7 +721,7 @@ async function renderSpiel(id, still) {
     ? `<button class="btn primaer" id="analyse">${s.analyse_status === "neu" ? "Analyse starten" : "Analyse fortsetzen"}</button>` : "";
   $("#inhalt").innerHTML = `
     <div class="zeile zwischen"><div><a href="#/spieltag" class="klein">← Spieltag</a>
-      <h1>${esc(s.heim)} – ${esc(s.auswaerts)}</h1>
+      <h1>${teamLink(s.heim)} – ${teamLink(s.auswaerts)}</h1>
       <div class="leise">${ligaChip(s.liga)} ${esc(s.liga)} · Anpfiff ${esc(s.anpfiff_text)} · ${esc(ANALYSE_TEXT[s.analyse_status] || s.analyse_status)}${r.daten.laeuft ? " (läuft)" : ""}
       ${s.kaltstart ? ` · <span class="pille gelb">Kaltstart, Mindest-Edge ${pct(B.min_edge, 0)}</span>` : ""} · Advocatus Diaboli: ${esc(s.advocatus || "–")}
       ${s.aufstellungen_offiziell ? " · <span class='pille gruen'>Aufstellungen offiziell</span>" : ""}</div></div>
@@ -688,6 +753,12 @@ async function renderSpiel(id, still) {
         <thead><tr><th></th><th class="zahl" colspan="3">Runde 1 (H / X / A)</th><th class="zahl" colspan="3">Letzte Runde ${esc(B.basis_runde || "")} (H / X / A)</th></tr></thead>
         ${zahlenZeilen}</table></div>
     </div>
+    <div class="raster abstand">
+      <div class="karte"><h2>Verlauf</h2>${verlaufHtml(r.daten.verlauf, B)}</div>
+      <div class="karte"><h2>Stärke und Belastung</h2>${staerkeHtml(B, s)}</div>
+    </div>
+    ${(B.prognose?.maerkte || []).length ? `<div class="karte abstand tab-scroll"><h2>Weitere Märkte <span class="klein leise">nur Papier</span></h2>
+      <table class="klein mtabelle"><thead><tr><th>Markt</th><th class="zahl">Chance</th><th class="zahl">fair</th><th class="zahl">Quote</th><th class="zahl">Edge</th></tr></thead>${maerkteTabelle(B.prognose.maerkte)}</table></div>` : ""}
     <div class="karte abstand tab-scroll"><h2>Regel-Check</h2><table><thead><tr><th>Regel</th><th>1 Heimsieg</th><th>X Unentschieden</th><th>2 Auswärtssieg</th></tr></thead>${regeln}</table></div>
     <h3>Argumente kompakt</h3><div class="raster">${argumente}</div>
     <h3>Volle Chatverläufe</h3>${chatHtml || "<p class='leise'>noch keine</p>"}
@@ -722,6 +793,94 @@ async function renderSpiel(id, still) {
     const r2 = await aktion("POST", `/api/spiel/${s.id}/ergebnis`, { tore_heim: parseInt($("#e-h").value, 10), tore_auswaerts: parseInt($("#e-a").value, 10) }, "Ergebnis gespeichert");
     if (r2.ok) render(true);
   };
+}
+
+// Verlauf (Runden und Quoten), Elo und Belastung im Spieldetail
+const teamLink = n => `<a class="teamlink" href="#/team/${encodeURIComponent(n)}">${esc(n)}</a>`;
+function stapelBalken(p, titel) {
+  return `<div class="stapel" role="img" aria-label="${esc(titel)}: ${AUSG.map(a => `${a} ${pct(p[a], 0)}`).join(", ")}">${AUSG.map(a =>
+    `<i class="p${a}" style="flex:${Math.max(0.001, p[a])}" title="${a}: ${pct(p[a], 1)}">${p[a] >= 0.12 ? pct(p[a], 0) : ""}</i>`).join("")}</div>`;
+}
+function linienChart(serien, { hoehe = 150, yFmt = v => pct(v, 0), titel = "" } = {}) {
+  // serien: [{name, klasse, punkte: [{t: ms, v}]}] – gemeinsame Zeitachse
+  const alle = serien.flatMap(s => s.punkte);
+  if (alle.length < 2) return `<p class="klein leise">Noch zu wenige Stände für einen Verlauf.</p>`;
+  const B = 320, H = hoehe, L = 34, R = 8, O = 8, U = 20;
+  const t0 = Math.min(...alle.map(p => p.t)), t1 = Math.max(...alle.map(p => p.t)) || t0 + 1;
+  let v0 = Math.min(...alle.map(p => p.v)), v1 = Math.max(...alle.map(p => p.v));
+  const rand = (v1 - v0) * 0.1 || 0.02; v0 -= rand; v1 += rand;
+  const x = t => L + (t1 === t0 ? (B - L - R) / 2 : (t - t0) / (t1 - t0) * (B - L - R));
+  const y = v => O + (1 - (v - v0) / (v1 - v0)) * (H - O - U);
+  const raster = [0, 0.5, 1].map(f => v0 + f * (v1 - v0));
+  const zeitText = t => new Date(t).toLocaleString("de-DE", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+  return `<svg class="linien" viewBox="0 0 ${B} ${H}" role="img" aria-label="${esc(titel)}"><title>${esc(titel)}</title>
+    ${raster.map(v => `<line x1="${L}" x2="${B - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="gitter"/><text x="${L - 4}" y="${(y(v) + 3).toFixed(1)}" text-anchor="end">${esc(yFmt(v))}</text>`).join("")}
+    <text x="${L}" y="${H - 5}">${esc(zeitText(t0))}</text><text x="${B - R}" y="${H - 5}" text-anchor="end">${esc(zeitText(t1))}</text>
+    ${serien.filter(s => s.punkte.length).map(s => `<polyline class="${s.klasse}" points="${s.punkte.map(p => `${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ")}"><title>${esc(s.name)}</title></polyline>
+      ${s.punkte.map(p => `<circle class="${s.klasse}" cx="${x(p.t).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="2.2"><title>${esc(s.name)}: ${esc(yFmt(p.v))} · ${esc(zeitText(p.t))}</title></circle>`).join("")}`).join("")}
+  </svg>`;
+}
+function verlaufHtml(v, B) {
+  if (!v) return "";
+  const runden = v.runden || [];
+  const rundenHtml_ = runden.length ? `<div class="verlauf-runden">${runden.map(rd => `<div class="vzeile"><span class="klein">Runde ${esc(rd.runde)}</span>${stapelBalken(rd.konsens, "Konsens Runde " + rd.runde)}
+      <span class="klein leise">${Object.entries(rd.modelle).map(([m, p]) => `${esc(m)} ${AUSG.map(a => pct(p[a], 0)).join("/")}`).join(" · ")}</span></div>`).join("")}
+    ${B.fair ? `<div class="vzeile"><span class="klein">Markt fair</span>${stapelBalken(B.fair, "Fairer Markt")}<span class="klein leise">ohne Marge</span></div>` : ""}</div>`
+    : `<p class="klein leise">Noch keine fertige Runde.</p>`;
+  const q = v.quoten || {};
+  const serien = AUSG.map(a => ({ name: `Markt fair ${a}`, klasse: `l${a}`, punkte: (q.fair || []).map(p => ({ t: Date.parse(p.zeit), v: p[a] })) }))
+    .concat(AUSG.map(a => ({ name: `Tipico ${a} (1/Quote)`, klasse: `l${a} gestrichelt`, punkte: (q.tipico || []).map(p => ({ t: Date.parse(p.zeit), v: 1 / p[a] })) })));
+  return `<h3>Einschätzung je Runde <span class="legende-1x2"><i class="p1"></i>1 <i class="pX"></i>X <i class="p2"></i>2</span></h3>${rundenHtml_}
+    <h3>Quoten bis zum Anpfiff</h3>${linienChart(serien, { titel: "Faire Marktwahrscheinlichkeit (Linie) und Tipico (gestrichelt) über die Zeit" })}
+    <p class="klein leise">Durchgezogen: fairer Markt (Referenz ohne Marge). Gestrichelt: Tipico als 1/Quote (mit Marge, daher etwas höher).</p>`;
+}
+function belastungZeile(name, b) {
+  if (!b) return `<li><b>${esc(name)}</b>: <span class="leise">keine Daten</span></li>`;
+  const muede = b.spiele_14_tage >= 4 || (b.ruhetage != null && b.ruhetage < 3.5);
+  return `<li><b>${esc(name)}</b>${muede ? ` <span class="pille warn">hohe Belastung</span>` : ""}: ${b.ruhetage != null ? `${komma(b.ruhetage, 1)} Tage Pause` : "–"}
+    (zuletzt ${esc(b.letztes?.wettbewerb || "?")}${b.letztes?.gegner ? " gegen " + esc(b.letztes.gegner) : ""}) · ${b.spiele_14_tage} Spiele in 14 Tagen
+    ${b.naechstes ? `· nächstes in ${komma(b.naechstes.tage, 1)} Tagen: ${esc(b.naechstes.wettbewerb)}` : ""}</li>`;
+}
+function staerkeHtml(B, s) {
+  const e = B.modell?.elo;
+  const elo = e ? `<dl class="tippzahlen"><div><dt>Elo ${esc(s.heim)}</dt><dd>${Math.round(e.heim)}</dd></div><div><dt>Elo ${esc(s.auswaerts)}</dt><dd>${Math.round(e.gast)}</dd></div>
+      <div><dt>Differenz mit Heimvorteil</dt><dd>${e.diff > 0 ? "+" : ""}${Math.round(e.diff)}</dd></div><div><dt>Anteil im Modell</dt><dd>${pct(e.anteil, 0)}</dd></div></dl>
+      <div class="klein">Elo allein: ${stapelBalken(e.p, "Elo-Wahrscheinlichkeiten")}</div>`
+    : `<p class="klein leise">Noch keine Elo-Wertung – sie entsteht aus dem Historischen Check (Auswertung) und wird täglich aufgefrischt.</p>`;
+  const b = B.belastung;
+  return `${elo}<h3>Belastung <span class="klein leise">alle Wettbewerbe, FotMob</span></h3>
+    ${b ? `<ul class="klein belastung">${belastungZeile(s.heim, b.heim)}${belastungZeile(s.auswaerts, b.auswaerts)}</ul>` : `<p class="klein leise">Wird mit dem nächsten Datenpaket gelesen.</p>`}`;
+}
+
+// Teamseite
+async function renderTeam(name) {
+  const r = await api("GET", `/api/team?name=${encodeURIComponent(name)}`);
+  if (!r.ok) { $("#inhalt").innerHTML = `<a href="#/spieltag" class="klein">← Spieltag</a><div class="rotbox abstand">${esc(r.daten?.fehler || "Team nicht gefunden")}</div>`; return; }
+  const T = r.daten, tb = T.tabelle, ab = T.abweichung;
+  const form = tb?.form?.length ? `<span class="form">${tb.form.map(f => `<b class="f${f}">${f}</b>`).join("")}</span>` : "–";
+  $("#inhalt").innerHTML = `<a href="javascript:history.back()" class="klein">← zurück</a>
+    <div class="seitentitel"><h1>${esc(T.name)} <span>${ligaChip(T.liga)}</span></h1></div>
+    <div class="raster">
+      <div class="karte"><h2>Tabelle</h2>${tb ? `<dl class="tippzahlen"><div><dt>Platz</dt><dd>${tb.platz} <small class="leise">von ${tb.teams}</small></dd></div>
+        <div><dt>Punkte</dt><dd>${tb.punkte} <small class="leise">aus ${tb.spiele}</small></dd></div><div><dt>Tore</dt><dd>${esc(tb.tore || "–")}</dd></div>
+        <div><dt>xG / xGA</dt><dd>${tb.xg != null ? komma(tb.xg, 1) + " / " + komma(tb.xga, 1) : "–"}</dd></div></dl>
+        <div class="klein">Form (älteste → neueste): ${form}</div>` : `<p class="klein leise">Tabelle gerade nicht erreichbar.</p>`}</div>
+      <div class="karte"><h2>Stärke</h2>${T.elo ? `<dl class="tippzahlen"><div><dt>Elo</dt><dd>${Math.round(T.elo.wert)}</dd></div><div><dt>Elo-Rang</dt><dd>${T.elo.rang} <small class="leise">von ${T.elo.teams}</small></dd></div></dl>` : `<p class="klein leise">Keine Elo-Wertung.</p>`}
+        ${T.naechstes ? `<p class="klein">Nächstes Spiel: <a href="#/spiel/${encodeURIComponent(T.naechstes.id)}">${T.naechstes.heim ? "gegen" : "bei"} ${esc(T.naechstes.gegner)}</a> · ${uhr(T.naechstes.anpfiff)}</p>` : ""}
+        ${T.belastung ? `<ul class="klein belastung">${belastungZeile(T.name, T.belastung)}</ul>` : ""}</div>
+      <div class="karte"><h2>Unsere Tipps zu ${esc(T.name)}</h2><div class="kennzahl">${pct(T.tipps.trefferquote, 0)}</div>
+        <div class="klein leise">getroffen bei ${T.tipps.getroffen} von ${T.tipps.mit_ergebnis} Spielen mit Endstand</div>
+        <p class="klein">Analysten gegenüber dem Markt (Sieg ${esc(T.name)}): <b class="${ab.analysten > 0 ? "ok" : ab.analysten < 0 ? "nok" : ""}">${ab.analysten == null ? "–" : (ab.analysten > 0 ? "+" : "") + komma(ab.analysten * 100, 1) + " Pp"}</b>
+          · Statistikmodell: <b>${ab.modell == null ? "–" : (ab.modell > 0 ? "+" : "") + komma(ab.modell * 100, 1) + " Pp"}</b>
+          <span class="leise">(Ø über ${ab.spiele} Spiele – dauerhaft große Werte heißen: Wir über- oder unterschätzen das Team)</span></p></div>
+    </div>
+    <div class="karte abstand tab-scroll"><h2>Spiele</h2><table class="klein"><thead><tr><th>Datum</th><th></th><th>Gegner</th><th>Endstand</th><th>Tipp</th><th>Ampel</th><th class="zahl">Sieg-Chance (Konsens / Markt)</th></tr></thead>
+      ${T.spiele.map(x => `<tr><td>${esc(new Date(x.anpfiff).toLocaleDateString("de-DE", { day: "numeric", month: "numeric", year: "2-digit" }))}</td>
+        <td>${x.heim ? "H" : "A"}</td><td><a href="#/spiel/${encodeURIComponent(x.id)}">${esc(x.gegner)}</a></td>
+        <td>${x.endstand ? `${esc(x.endstand)} <b class="f${x.team_ergebnis}">${x.team_ergebnis}</b>` : "–"}</td>
+        <td>${x.tipp ? `<span class="tipp-marke ${esc(x.stufe || "")}">${esc(x.tipp)}</span>${x.getroffen === true ? ' <span class="ok">✓</span>' : x.getroffen === false ? ' <span class="nok">✗</span>' : ""}` : "–"}</td>
+        <td>${x.anzeige ? ampelAnzeige({ anzeige: x.anzeige }) : "–"}</td>
+        <td class="zahl mono">${x.p_team != null ? pct(x.p_team, 0) : "–"} / ${x.fair_team != null ? pct(x.fair_team, 0) : "–"}</td></tr>`).join("")}</table></div>`;
 }
 
 // Tipps & Kombis: Prognose-Tipp für jedes Spiel, Statistikmodell, Kombi-Vorschläge, Papier-Kombis
@@ -766,13 +925,30 @@ function ausfallHtml(a, s) {
     .map(([k, name]) => `<span class="pille warn" title="${esc(a[k].map(x => x.name + (x.art ? " (" + x.art + ")" : "")).join(", "))}">${esc(name)}: ${a[k].length} fehlen</span>`);
   return teile.length ? `<div class="ausfaelle">${teile.join("")}</div>` : "";
 }
+const MARKT_GRUPPEN = [["dc", "Doppelte Chance (Splitwette bei Tipico)"], ["tore", "Über/Unter 2,5 Tore"], ["btts", "Beide treffen (ohne Marktquote)"],
+  ["handicap", "Asiatisches Handicap"], ["endstand", "Endstand"]];
+function maerkteTabelle(m) {
+  return MARKT_GRUPPEN.filter(([g]) => m.some(x => x.gruppe === g)).map(([g, titel]) => {
+    const zeilen = m.filter(x => x.gruppe === g);
+    return `<tr class="mgruppe"><th colspan="5">${esc(titel)}</th></tr>` + zeilen.map(x => {
+      const split = x.split ? ` title="Splitwette: ${Object.entries(x.split).map(([a, v]) => `${pct(v, 0)} auf ${a}`).join(", ")} – zahlt bei beiden Ausgängen gleich"` : "";
+      const chance = g === "handicap" && x.rueckgabe ? `${pct(x.wahrscheinlichkeit, 0)} <small class="leise">+${pct(x.rueckgabe, 0)} zurück</small>` : pct(x.wahrscheinlichkeit, 0);
+      return `<tr class="${x.favorit ? "fav" : ""}"${split}><td>${esc(x.markt)}${x.value ? ` <span class="pille gruen">Value</span>` : ""}</td>
+        <td class="zahl">${chance}</td><td class="zahl mono">${quote(x.faire_quote)}</td>
+        <td class="zahl mono">${x.quote ? quote(x.quote) + (x.quelle ? ` <small class="leise">${esc(x.quelle.replace(" (Splitwette)", ""))}</small>` : "") : `<span class="leise">ab ${quote(x.lohnt_ab)}</span>`}</td>
+        <td class="zahl mono ${x.edge >= 0 ? "ok" : x.edge < 0 ? "nok" : ""}">${x.edge == null ? "–" : (x.edge > 0 ? "+" : "") + pct(x.edge, 1)}</td></tr>`;
+    }).join("");
+  }).join("");
+}
 function maerkteHtml(pg) {
   const m = pg.maerkte || [];
   if (!m.length) return "";
-  return `<details class="maerkte"><summary class="klein">Weitere Märkte laut Statistikmodell</summary>
-    <table class="klein"><thead><tr><th>Markt</th><th class="zahl">Chance</th><th class="zahl">faire Quote</th><th class="zahl">lohnt ab</th></tr></thead>
-    ${m.map(x => `<tr class="${x.favorit ? "fav" : ""}"><td>${esc(x.markt)}</td><td class="zahl">${pct(x.wahrscheinlichkeit, 0)}</td><td class="zahl mono">${quote(x.faire_quote)}</td><td class="zahl mono">${quote(x.lohnt_ab)}</td></tr>`).join("")}</table>
-    <p class="klein leise">Bietet Tipico mindestens die Quote unter „lohnt ab“, hat der Tipp laut Modell Value. Diese Märkte setzt die App nicht.</p></details>`;
+  const value = m.filter(x => x.value).length;
+  return `<details class="maerkte"><summary class="klein">Weitere Märkte${value ? ` · <b class="ok">${value} mit Value</b>` : ""}</summary>
+    <table class="klein mtabelle"><thead><tr><th>Markt</th><th class="zahl">Chance</th><th class="zahl">fair</th><th class="zahl">Quote</th><th class="zahl">Edge</th></tr></thead>
+    ${maerkteTabelle(m)}</table>
+    <p class="klein leise">Doppelte Chance = zwei 1X2-Tipps bei Tipico so geteilt, dass beide gleich zahlen. Über/Unter und Handicap: Marktquote von football-data.co.uk.
+      Nur auf dem Papier – die App setzt diese Märkte nicht, die Auswertung zählt mit.</p></details>`;
 }
 function systemHtml(sy, einsatz) {
   if (!sy) return "";
@@ -1142,12 +1318,34 @@ async function renderAuswertung() {
           ${A.rangliste.map(z => `<tr><td><span class="rangplatz">${z.platz}</span></td><td>${esc(z.name)}</td><td class="zahl">${z.spiele}</td><td class="zahl mono">${komma(z.brier, 3)}</td><td class="zahl mono">${komma(z.rps, 3)}</td><td class="zahl mono ${z.skill > 0 ? "ok" : z.skill < 0 ? "nok" : ""}">${z.skill == null ? "–" : (z.skill > 0 ? "+" : "") + pct(z.skill, 1)}</td><td class="zahl">${z.mapd == null ? "–" : komma(z.mapd * 100, 1) + " Pp"}</td><td class="zahl">${pct(z.trefferquote, 0)}</td></tr>`).join("")}</table></div>` : `<div class="klein leise">Noch keine Spiele mit Endstand.</div>`}
           <div class="klein leise abstand">Gewicht des Statistikmodells im Prognose-Tipp: <b>${pct(A.modell_gewicht.gewicht, 0)}</b>
             ${A.modell_gewicht.gelernt ? `(gelernt aus ${A.modell_gewicht.spiele} Spielen)` : `(Standard – gelernt wird ab ${A.modell_gewicht.mindest} Spielen, bisher ${A.modell_gewicht.spiele})`}.
-            Die Gewichte von Claude und Gemini im Konsens schlägt die App ab 50 Spielen in den Einstellungen vor.</div></div>
+            Die Gewichte von Claude und Gemini im Konsens schlägt die App ab 50 Spielen in den Einstellungen vor.</div>
+          ${Object.keys(A.modell_gewicht.ligen || {}).length ? `<div class="klein abstand">Je Liga: ${Object.entries(A.modell_gewicht.ligen).sort((a, b) => ligaReihe(a[0]) - ligaReihe(b[0])).map(([l, w]) =>
+            `${ligaChip(l)} ${w.gelernt ? `<b>${pct(w.gewicht, 0)}</b>` : `<span class="leise">${w.spiele}/${A.modell_gewicht.mindest_liga}</span>`}`).join(" · ")}</div>` : ""}</div>
         <div class="karte"><h2>10 · Papier-Kombis</h2>
           ${A.papier_kombis.abgerechnet ? `<table class="klein"><thead><tr><th>Art</th><th class="zahl">Treffer</th><th class="zahl">G/V Kombi</th><th class="zahl">G/V System</th></tr></thead>
           ${A.papier_kombis.arten.map(a => `<tr><td>${esc(a.name)}</td><td class="zahl">${a.gewonnen}/${a.anzahl}</td><td class="zahl mono">${euro(a.gewinn_voll)}</td><td class="zahl mono">${a.system_anzahl ? euro(a.gewinn_system) : "–"}</td></tr>`).join("")}</table>`
           : `<div class="klein leise">Noch keine abgerechneten Papier-Kombis.</div>`}
           <div class="klein leise">je 1 € Einsatz, ohne echtes Geld · ${A.papier_kombis.offen} offen</div></div>
+        <div class="karte"><h2>11 · CLV je Stimme <span class="klein leise">schlägt sie den Schlussmarkt?</span></h2>
+          ${A.clv_stimmen.stimmen.length ? `<table class="klein"><thead><tr><th>Stimme</th><th class="zahl">Wetten</th><th class="zahl">Ø CLV</th><th class="zahl">CLV &gt; 0</th><th class="zahl" title="Bewegte sich der faire Markt bis zum Anpfiff dorthin, wo die Stimme vom Markt abwich?">Richtung</th></tr></thead>
+          ${A.clv_stimmen.stimmen.map(z => `<tr><td>${esc(z.name)}</td><td class="zahl">${z.wetten}</td><td class="zahl mono ${z.clv > 0 ? "ok" : z.clv < 0 ? "nok" : ""}">${z.clv == null ? "–" : (z.clv > 0 ? "+" : "") + pct(z.clv, 1)}</td>
+            <td class="zahl">${pct(z.positiv, 0)}</td><td class="zahl ${z.richtung > 0.5 ? "ok" : z.richtung < 0.5 ? "nok" : ""}">${z.richtung == null ? "–" : pct(z.richtung, 0)} <small class="leise">${z.richtung_n}</small></td></tr>`).join("")}</table>`
+          : `<div class="klein leise">Braucht Spiele mit Tipico-Quote und gesicherter Schlussquote.</div>`}
+          <div class="klein leise">Je Stimme die Wette, die sie gesetzt hätte (höchster Edge zur Tipico-Quote). CLV über 0 schon nach wenigen Wochen ist der beste frühe Hinweis auf echtes Value – lange vor Gewinn und Verlust. Richtung über 50 %: Die Stimme sieht Marktbewegungen voraus.</div></div>
+        <div class="karte"><h2>12 · Weitere Märkte <span class="pille">Papier</span></h2>
+          ${A.weitere_maerkte.some(z => z.anzahl || z.wetten) ? `<div class="tab-scroll"><table class="klein"><thead><tr><th>Markt</th><th class="zahl">Favorit trifft</th><th class="zahl">erwartet</th><th class="zahl">Brier</th><th class="zahl">Wetten</th><th class="zahl">G/V je 1 €</th><th class="zahl">Rendite</th></tr></thead>
+          ${A.weitere_maerkte.map(z => `<tr><td>${esc(z.name)}</td><td class="zahl">${z.anzahl ? pct(z.trefferquote, 0) + ` <small class="leise">${z.anzahl}</small>` : "–"}</td><td class="zahl">${pct(z.erwartet, 0)}</td>
+            <td class="zahl mono">${komma(z.brier, 3)}</td><td class="zahl">${z.ohne_quote ? '<span class="leise">ohne Quote</span>' : z.wetten}</td>
+            <td class="zahl mono">${z.wetten ? euro(z.gewinn) : "–"}</td><td class="zahl mono ${z.rendite > 0 ? "ok" : z.rendite < 0 ? "nok" : ""}">${z.rendite == null ? "–" : (z.rendite > 0 ? "+" : "") + pct(z.rendite, 1)}</td></tr>`).join("")}</table></div>`
+          : `<div class="klein leise">Noch keine Spiele mit Endstand und Marktdaten.</div>`}
+          <div class="klein leise">Wetten = 1 € auf jeden Tipp mit Edge ≥ Mindest-Edge. Der Historische Check zeigt: Über/Unter schlägt den Markt in keiner Liga – deshalb nur Papier.</div></div>
+        <div class="karte"><h2>13 · KI-Laufzeit</h2>
+          ${A.ki_laufzeit.laeufe ? `<table class="klein"><thead><tr><th></th><th class="zahl">Läufe</th><th class="zahl">Ø Dauer</th><th class="zahl">Fehler</th><th class="zahl">Limit</th></tr></thead>
+          ${A.ki_laufzeit.modelle.map(z => `<tr><td>${esc(z.name)}</td><td class="zahl">${z.laeufe}</td><td class="zahl">${z.dauer_mittel != null ? dauer(z.dauer_mittel / 60) : "–"}</td><td class="zahl ${z.fehlgeschlagen ? "nok" : ""}">${z.fehlgeschlagen}</td><td class="zahl">${z.limit}</td></tr>`).join("")}
+          <tr class="mgruppe"><th colspan="5">je Liga</th></tr>
+          ${A.ki_laufzeit.ligen.map(z => `<tr><td>${ligaChip(z.name)} <small class="leise">${z.spiele} Spiele</small></td><td class="zahl">${z.laeufe}</td><td class="zahl">${z.dauer_summe ? dauer(z.dauer_summe / 60) + " ges." : "–"}</td><td class="zahl ${z.fehlgeschlagen ? "nok" : ""}">${z.fehlgeschlagen}</td><td class="zahl">${z.limit}</td></tr>`).join("")}</table>`
+          : `<div class="klein leise">Noch keine Analyse-Runden im Zeitraum.</div>`}
+          <div class="klein leise">Zeigt, welche Ligen viel KI-Zeit kosten und wo Limits greifen.</div></div>
         ${gv ? `<div class="karte"><h2>Gewichte-Vorschlag</h2><div class="klein">vom ${esc(gv.datum)} · ${gv.spiele} Spiele · Status: ${esc(gv.status)}</div>
           <table class="klein">${MODELLE.map((m) => `<tr><td>${m}</td><td class="zahl">${komma(gv.gewichte[m], 3)}</td></tr>`).join("")}</table>
           <div class="klein leise">Übernehmen in den Einstellungen.</div></div>` : ""}
@@ -1200,6 +1398,12 @@ async function historieLaden(neu) {
       <table class="klein"><thead><tr><th>Quote</th><th class="zahl">Wetten</th><th class="zahl">Treffer</th><th class="zahl">Rendite</th></tr></thead>
       ${H.quotenbereiche.map(b => `<tr><td>${quote(b.von)} – ${b.bis > 50 ? "…" : quote(b.bis)}</td><td class="zahl">${b.wetten}</td><td class="zahl">${b.wetten ? pct(b.trefferquote, 0) : "–"}</td>
         <td class="zahl mono ${b.roi > 0 ? "ok" : b.roi < 0 ? "nok" : ""}">${b.roi == null ? "–" : (b.roi > 0 ? "+" : "") + pct(b.roi, 1)}</td></tr>`).join("")}</table></div>
+    ${H.ueber_unter ? `<div class="karte"><h3>Über/Unter 2,5 Tore <span class="klein leise">Modell gegen Markt</span></h3>
+      <dl class="tippzahlen"><div><dt>Anteil Über</dt><dd>${pct(H.ueber_unter.anteil_ueber, 0)}</dd></div><div><dt>Modell sagt Ø</dt><dd>${pct(H.ueber_unter.p_modell, 0)}</dd></div>
+        <div><dt>Skill</dt><dd class="${H.ueber_unter.skill > 0 ? "ok" : "nok"}">${H.ueber_unter.skill == null ? "–" : (H.ueber_unter.skill > 0 ? "+" : "") + pct(H.ueber_unter.skill, 1)}</dd></div></dl>
+      <table class="klein"><thead><tr><th>Edge ab</th><th class="zahl">Wetten</th><th class="zahl">Rendite</th></tr></thead>
+      ${H.ueber_unter.filter.map(f => `<tr><td>${pct(f.min_edge, 0)}</td><td class="zahl">${f.wetten}</td><td class="zahl mono ${f.roi > 0 ? "ok" : f.roi < 0 ? "nok" : ""}">${f.roi == null ? "–" : (f.roi > 0 ? "+" : "") + pct(f.roi, 1)}</td></tr>`).join("")}</table>
+      <div class="klein leise">${H.ueber_unter.mit_markt} Spiele mit Marktquote. Bet365-Quote als Stellvertreter.</div></div>` : ""}
     </div>
     <p class="klein leise">Stand ${esc(H.stand.replace("T", " "))}${H.fehler?.length ? ` · nicht geladen: ${esc(H.fehler.join(", "))}` : ""}. Nur Rückschau, keine Garantie. Die Ampel-Regeln ändert dieser Check nicht.</p>`;
   verbinden();
@@ -1272,6 +1476,8 @@ const FELDER = [
     ["regeln.knapp_ab_edge", "Ampel-Anzeige: „knapp“ ab Edge (%)", "nur Anzeige: Spiele ohne Value mit höherem Edge heißen „knapp“ statt „kein Value“ · 0 = jeder positive Edge", "pct"],
     ["tipps.modell_gewicht", "Anteil Statistikmodell im Prognose-Tipp (%)", "Standard, bis die App das Gewicht ab 20 Spielen selbst lernt (höchstens 60 %)", "pct"],
     ["ablauf.quoten_verlauf_intervall_min", "Quotenverlauf: Quoten neu lesen alle (Minuten)", "analysierte Spiele der nächsten 24 Stunden, nur lesen · 0 = aus"],
+    ["tipps.min_spiele_liga_gewicht", "Eigenes Modellgewicht je Liga ab (Spielen)", "vorher gilt das gemeinsame Gewicht aller Ligen"],
+    ["modell.elo_anteil", "Elo-Anteil im Statistikmodell (%)", "am Saisonanfang automatisch höher; der Historische Check zeigte 50 % als besten Wert", "pct"],
   ]],
 ];
 function holeWert(obj, pfad) { return pfad.split(".").reduce((o, k) => (o ? o[k] : undefined), obj); }
@@ -1329,8 +1535,22 @@ async function renderEinstellungen() {
         <label class="klein">Websuche bei API</label><input type="checkbox" data-pfad="api_modelle.websuche" data-alt="${W.api_modelle.websuche}" ${W.api_modelle.websuche ? "checked" : ""}></div>
         <p class="klein leise">Der API-Adapter liest den Schlüssel aus <code>ANTHROPIC_API_KEY</code> oder <code>GEMINI_API_KEY</code>.</p></details></div>
       <div class="karte"><h2>Chrome</h2><div class="einst-gruppe"><label>Remote-Debugging-Adresse</label><input data-pfad="chrome.cdp_url" data-alt="${esc(W.chrome.cdp_url)}" value="${esc(W.chrome.cdp_url)}"></div></div>
+      <div class="karte"><h2>Zusatzdaten</h2>
+        ${[["zusatzdaten.belastung", "Belastung lesen (Ruhetage, Spiele in 14 Tagen)", "FotMob-Teamseiten, alle Wettbewerbe"],
+           ["zusatzdaten.weitere_maerkte", "Über/Unter und Handicap lesen", "football-data.co.uk, nur Papier"],
+           ["zusatzdaten.historie_auffrischen", "Spielzeiten täglich auffrischen", "für Elo und Ligaprofil"]].map(([pfad, name, erkl]) => {
+          const v = !!holeWert(W, pfad);
+          return `<label class="check"><input type="checkbox" data-pfad="${pfad}" data-alt="${v}" ${v ? "checked" : ""}> ${esc(name)}</label><p class="klein leise">${esc(erkl)}</p>`; }).join("")}</div>
     </div>
     <div class="zeile abstand"><button class="btn primaer" id="speichern">Einstellungen speichern</button></div>
+    <div class="raster abstand">
+      <div class="karte"><div class="zeile zwischen"><h2>Tipico-Selbsttest</h2><button class="btn" id="selbsttest">Jetzt testen</button></div>
+        <p class="klein leise">Öffnet für jede Liga die Tipico-Seite, sucht ein anstehendes Spiel und liest den 3-Weg-Markt. Nur lesen – kein Klick auf Quoten, kein Wettschein. Dauert etwa eine Minute je Liga.</p>
+        <div id="selbsttest-erg"></div></div>
+      <div class="karte"><div class="zeile zwischen"><h2>Datenbank-Sicherung</h2><button class="btn" id="sichern">Jetzt sichern</button></div>
+        <p class="klein leise">Die App sichert einmal täglich und behält 14 Tage. Vor jeder Wiederherstellung sichert sie den aktuellen Stand zusätzlich.</p>
+        <div id="sicherungen"></div></div>
+    </div>
     <div class="karte abstand"><div class="zeile zwischen"><h2>Seiten-Diagnose</h2><button class="btn" id="diagnose">Selektoren testen</button></div>
       <p class="klein leise">Öffnet jede Seite kurz und zeigt, welche Elemente gefunden werden (nur lesen, nichts wird gesendet oder gesetzt).
       Prompts, Selektoren und Teamnamen stehen in <span class="mono">${esc(EINST.config_ordner)}</span> (prompts.yaml, selektoren.yaml, teams.yaml) – mit einem Texteditor änderbar, danach App neu starten.</p>
@@ -1338,6 +1558,15 @@ async function renderEinstellungen() {
     ${Object.keys(EINST.modell_limits || {}).length ? `<div class="karte abstand"><h2>Gemeldete Nutzungslimits</h2>${Object.entries(EINST.modell_limits).map(([m, g]) => `<div>${esc(m)}: ${esc(g)} <button class="btn klein" data-reset="${esc(m)}">zurücksetzen</button></div>`).join("")}</div>` : ""}`;
 
   $("#speichern").onclick = () => einstellungenSpeichern(false);
+  selbsttestZeigen((await api("GET", "/api/tipico/selbsttest")).daten);
+  $("#selbsttest").onclick = async e => {
+    e.target.disabled = true; e.target.textContent = "teste … (öffnet Tabs)";
+    const r2 = await aktion("POST", "/api/tipico/selbsttest", undefined, "Selbsttest abgeschlossen");
+    e.target.disabled = false; e.target.textContent = "Jetzt testen";
+    if (r2.ok) selbsttestZeigen(r2.daten);
+  };
+  sicherungenZeigen();
+  $("#sichern").onclick = async () => { const r2 = await aktion("POST", "/api/sicherungen/anlegen", undefined, "Sicherung angelegt"); if (r2.ok) sicherungenZeigen(); };
   const g = $("#gewichte-ok");
   if (g) g.onclick = async () => { await aktion("POST", "/api/gewichte/uebernehmen", undefined, "Gewichte übernommen"); renderEinstellungen(); };
   $$("[data-reset]").forEach((b) => (b.onclick = async () => { await aktion("POST", `/api/modell/${b.dataset.reset}/limit_zuruecksetzen`); renderEinstellungen(); }));
@@ -1347,6 +1576,34 @@ async function renderEinstellungen() {
     e.target.disabled = false; e.target.textContent = "Selektoren testen";
     if (r2.ok) $("#diag").innerHTML = `<table class="klein">${r2.daten.map((d) => `<tr><td>${esc(d.seite)}</td><td>${esc(d.test)}</td><td>${d.ok === true ? "<span class='ok'>✓</span>" : d.ok === false ? "<span class='nok'>✗</span>" : "<span class='leise'>–</span>"}</td><td class="leise">${esc(d.info)}</td></tr>`).join("")}</table>`;
   };
+}
+function selbsttestZeigen(d) {
+  const ziel = $("#selbsttest-erg");
+  if (!ziel) return;
+  if (!d || !d.ligen) { ziel.innerHTML = `<p class="klein leise">Noch nicht getestet.</p>`; return; }
+  ziel.innerHTML = `<table class="klein"><thead><tr><th>Liga</th><th>Seite</th><th class="zahl">Spiele</th><th>Testspiel</th><th>Markt</th></tr></thead>
+    ${d.ligen.map(x => `<tr title="${esc(x.fehler || "")}"><td>${ligaChip(x.liga)}</td><td>${x.seite_ok ? '<span class="ok">✓</span>' : '<span class="nok">✗</span>'}</td>
+      <td class="zahl">${x.spiele_links ?? "–"}</td><td>${x.testspiel ? esc(x.testspiel) + (x.spiel_ok ? ' <span class="ok">✓</span>' : x.spiel_ok === false ? ' <span class="nok">✗</span>' : "") : '<span class="leise">kein Spiel geladen</span>'}</td>
+      <td>${x.markt_ok ? `<span class="ok">✓</span> <span class="mono">${AUSG.map(a => quote(x.quoten[a])).join(" / ")}</span>` : x.markt_ok === false ? '<span class="nok">✗</span>' : "–"}</td></tr>
+      ${x.fehler ? `<tr><td></td><td colspan="4" class="klein nok">${esc(x.fehler)}</td></tr>` : ""}`).join("")}</table>
+    <p class="klein leise">Stand ${uhr(d.zeit)} · ${d.ok ? '<span class="ok">alles in Ordnung</span>' : '<span class="nok">mindestens eine Liga prüfen (Adresse in selektoren.yaml)</span>'}</p>`;
+}
+async function sicherungenZeigen() {
+  const ziel = $("#sicherungen");
+  if (!ziel) return;
+  const r = await api("GET", "/api/sicherungen");
+  if (!r.ok) return;
+  const L = r.daten.liste;
+  ziel.innerHTML = L.length ? `<table class="klein">${L.slice(0, 16).map(x => `<tr><td class="mono">${esc(x.datum)}</td><td>${esc(x.art)}</td><td class="zahl">${komma(x.groesse / 1048576, 1)} MB</td>
+      <td><button class="btn klein" data-wiederherstellen="${esc(x.name)}">Zurückspielen</button></td></tr>`).join("")}</table>
+      <p class="klein leise">Ordner: <span class="mono">${esc(r.daten.ordner)}</span></p>` : `<p class="klein leise">Noch keine Sicherung – die erste entsteht beim nächsten Zeitplan-Takt.</p>`;
+  $$("[data-wiederherstellen]").forEach(b => b.onclick = async () => {
+    const name = b.dataset.wiederherstellen;
+    if (!(await bestaetigeDialog("Sicherung zurückspielen?", `Die Datenbank wird auf den Stand <b>${esc(name)}</b> gesetzt. Alles, was danach geschah (Analysen, Wetten, Ergebnisse), ist dann nicht mehr in der App.
+        Der jetzige Stand wird vorher als eigene Sicherung abgelegt und kann wieder zurückgespielt werden.`, "Zurückspielen", true))) return;
+    const r2 = await aktion("POST", "/api/sicherungen/wiederherstellen", { name, bestaetigt: true }, "Sicherung zurückgespielt");
+    if (r2.ok) { await statusLaden(); sicherungenZeigen(); }
+  });
 }
 async function einstellungenSpeichern(bestaetigt) {
   const aenderungen = {};

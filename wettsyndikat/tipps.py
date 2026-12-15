@@ -27,10 +27,13 @@ def stufe(p: float) -> str:
     return next(s for grenze, s in STUFEN if p >= grenze)
 
 
-def optionen(db: Any, cfg: Any) -> dict:
-    """Einstellungen für ``prognose``: Modellgewicht (aus der Auswertung gelernt oder Standard), Einsätze, MIN_EDGE."""
+def optionen(db: Any, cfg: Any, liga: str | None = None) -> dict:
+    """Einstellungen für ``prognose``: Modellgewicht (gelernt je Liga, sonst gesamt, sonst Standard), Einsätze, MIN_EDGE."""
     gelernt = db.zustand("tipps_modell_gewicht") if db is not None else None
     w = gelernt.get("gewicht") if isinstance(gelernt, dict) and gelernt.get("gewicht") is not None else None
+    je_liga = (gelernt or {}).get("ligen") if isinstance(gelernt, dict) else None
+    if liga and isinstance(je_liga, dict) and isinstance(je_liga.get(liga), dict) and je_liga[liga].get("gewicht") is not None:
+        w = je_liga[liga]["gewicht"]
     if w is None:
         w = float(cfg.e("tipps.modell_gewicht", 0.25) or 0.0)
     return {"modell_gewicht": float(w),
@@ -83,26 +86,57 @@ def _gegenargument(bew: Mapping[str, Any]) -> str | None:
     return None
 
 
-def maerkte(modell: Mapping[str, Any] | None, min_edge: float = 0.04) -> list[dict]:
-    """Weitere Märkte aus dem Statistikmodell: faire Quote und „lohnt ab“-Quote (Mindestquote)."""
+def maerkte(modell: Mapping[str, Any] | None, min_edge: float = 0.04,
+            weitere: Mapping[str, Any] | None = None) -> list[dict]:
+    """Weitere Märkte aus dem Statistikmodell: faire Quote und „lohnt ab“-Quote (Mindestquote).
+
+    Mit ``weitere`` (football-data: Über/Unter und Asiatisches Handicap) kommen Marktquote, faire
+    Marktwahrscheinlichkeit und Edge hinzu – nur auf dem Papier, gesetzt wird weiterhin nur 1X2."""
     if not modell or modell.get("ueber_2_5") is None:
         return []
+    ou = (weitere or {}).get("ueber_unter")
 
-    def eintrag(markt: str, p: float, gruppe: str) -> dict:
+    def eintrag(markt: str, p: float, gruppe: str, quote: float | None = None, fair: float | None = None,
+                schluessel: str | None = None) -> dict:
         p = float(p)
-        return {"markt": markt, "gruppe": gruppe, "wahrscheinlichkeit": p,
-                "faire_quote": round(1 / p, 2) if p > 0 else None,
-                "lohnt_ab": R.mindestquote(p, min_edge) if p > 0 else None}
+        e = {"markt": markt, "gruppe": gruppe, "schluessel": schluessel, "wahrscheinlichkeit": p,
+             "faire_quote": round(1 / p, 2) if p > 0 else None,
+             "lohnt_ab": R.mindestquote(p, min_edge) if p > 0 else None}
+        if quote:
+            e.update(quote=quote, quelle=(ou or {}).get("anbieter"), markt_fair=fair, edge=R.edge(p, quote),
+                     value=R.edge(p, quote) >= min_edge)
+        return e
 
+    f_ue = None
+    if ou:
+        a, b = 1 / ou["ueber"], 1 / ou["unter"]
+        f_ue = a / (a + b)
     aus = [
-        eintrag("Über 2,5 Tore", modell["ueber_2_5"], "tore"),
-        eintrag("Unter 2,5 Tore", modell["unter_2_5"], "tore"),
-        eintrag("Beide treffen: ja", modell["beide_treffen"], "btts"),
-        eintrag("Beide treffen: nein", modell["nicht_beide"], "btts"),
+        eintrag("Über 2,5 Tore", modell["ueber_2_5"], "tore", ou and ou["ueber"], f_ue, "ueber"),
+        eintrag("Unter 2,5 Tore", modell["unter_2_5"], "tore", ou and ou["unter"], f_ue is not None and 1 - f_ue or None, "unter"),
+        eintrag("Beide treffen: ja", modell["beide_treffen"], "btts", schluessel="btts_ja"),
+        eintrag("Beide treffen: nein", modell["nicht_beide"], "btts", schluessel="btts_nein"),
     ]
-    for gruppe in ("tore", "btts"):
+    ah = (weitere or {}).get("handicap")
+    tore = modell.get("tore") or {}
+    if ah and tore.get("heim") and tore.get("gast"):
+        from .modell import handicap
+        h = handicap(tore["heim"], tore["gast"], float(ah["linie"]), ah["heim"], ah["gast"])
+        for seite, vorzeichen in (("heim", 1), ("gast", -1)):
+            d = h[seite]
+            linie = vorzeichen * float(ah["linie"])
+            aus.append({"markt": f"Handicap {'Heim' if seite == 'heim' else 'Gast'} {linie:+.2f}".replace(".", ","),
+                        "gruppe": "handicap", "schluessel": f"ah_{seite}", "linie": float(ah["linie"]),
+                        "wahrscheinlichkeit": d["gewinn"], "rueckgabe": d["rueckgabe"], "verlust": d["verlust"],
+                        "faire_quote": d["faire_quote"], "lohnt_ab": None, "quote": d["quote"],
+                        "quelle": ah.get("anbieter"), "edge": d["erwartungswert"],
+                        "value": d["erwartungswert"] is not None and d["erwartungswert"] >= min_edge})
+    for gruppe in ("tore", "btts", "handicap"):
+        if not any(m["gruppe"] == gruppe for m in aus):
+            continue
         paar = [m for m in aus if m["gruppe"] == gruppe]
-        max(paar, key=lambda m: m["wahrscheinlichkeit"])["favorit"] = True
+        sortierung = (lambda m: m["edge"] if m.get("edge") is not None else -9) if gruppe == "handicap" else (lambda m: m["wahrscheinlichkeit"])
+        max(paar, key=sortierung)["favorit"] = True
     es = (modell.get("endstaende") or [None])[0]
     if es:
         aus.append({**eintrag(f"Endstand {es['ergebnis']}", es["p"], "endstand"), "favorit": True})
@@ -228,11 +262,34 @@ def prognose(bew: Mapping[str, Any] | None, *, modell_gewicht: float = 0.25,
         "ausweich": ausweich,
         "gruende": _gruende(bew, tipp),
         "gegenargument": _gegenargument(bew),
-        "maerkte": maerkte(bew.get("modell"), min_edge),
+        "maerkte": maerkte(bew.get("modell"), min_edge, bew.get("weitere_maerkte")) + doppelte_chancen(mix, tq, fair, min_edge),
         "ausfaelle": bew.get("ausfaelle"),
         "einsatz_vorschlag": min(vorschlag, maximum),
         "einsatz_grund": v_grund,
     }
+
+
+def doppelte_chancen(mix: Mapping[str, float], tq: Mapping[str, Any], fair: Mapping[str, Any],
+                     min_edge: float = 0.04) -> list[dict]:
+    """Doppelte Chance 1X, 12, X2 als Splitwette auf Tipico: Einsatz so auf zwei 1X2-Tipps verteilt, dass
+    beide Ausgänge denselben Betrag zahlen. Quote = 1 / (1/q_a + 1/q_b) – das ist bei Tipico wirklich erreichbar."""
+    aus = []
+    for a, b in (("1", "X"), ("1", "2"), ("X", "2")):
+        p = float(mix[a]) + float(mix[b])
+        e = {"markt": f"Doppelte Chance {a}{b}", "gruppe": "dc", "schluessel": f"dc_{a}{b}", "tipp": a + b,
+             "wahrscheinlichkeit": p, "faire_quote": round(1 / p, 2) if p > 0 else None,
+             "lohnt_ab": R.mindestquote(p, min_edge) if p > 0 else None}
+        if tq.get(a) and tq.get(b):
+            q = 1 / (1 / float(tq[a]) + 1 / float(tq[b]))
+            anteil_a = (1 / float(tq[a])) / (1 / float(tq[a]) + 1 / float(tq[b]))
+            e.update(quote=round(q, 3), quelle="Tipico (Splitwette)", edge=R.edge(p, q), value=R.edge(p, q) >= min_edge,
+                     split={a: round(anteil_a, 3), b: round(1 - anteil_a, 3)})
+        if fair and fair.get(a) is not None and fair.get(b) is not None:
+            e["markt_fair"] = float(fair[a]) + float(fair[b])
+        aus.append(e)
+    beste = max(aus, key=lambda m: m.get("edge") if m.get("edge") is not None else m["wahrscheinlichkeit"] - 9)
+    beste["favorit"] = True
+    return aus
 
 
 def system_auszahlung(quoten: list[float], k: int, richtig: Iterable[bool], einsatz: float = 1.0) -> float:

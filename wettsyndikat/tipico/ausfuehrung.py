@@ -267,6 +267,57 @@ class TipicoAusfuehrung:
         finally:
             await self.chrome.schliessen(page)
 
+    async def selbsttest(self, spiele: dict[str, dict | None]) -> list[dict]:
+        async with self._lock:   # nie gleichzeitig mit einer Wette
+            return await self._selbsttest(spiele)
+
+    async def _selbsttest(self, spiele: dict[str, dict | None]) -> list[dict]:
+        """Prüft je Liga die Tipico-Adresse, ob Spiele verlinkt sind und – mit einem anstehenden Spiel –
+        Spielsuche und 3-Weg-Markt. Nur lesen: kein Klick auf Quoten, kein Wettschein."""
+        from urllib.parse import urlparse
+        from .seite import _JS_LINKS
+        aus = []
+        for liga, url in (self.cfg.sel("tipico.liga_urls") or {}).items():
+            self.notaus.pruefen()
+            erg: dict = {"liga": liga, "url": url, "seite_ok": False, "spiele_links": 0, "testspiel": None,
+                         "spiel_ok": None, "markt_ok": None, "quoten": None, "fehler": None}
+            page = await self.chrome.neue_seite()
+            try:
+                seite = TipicoSeite(page, self.cfg, self.db, self.notaus, self.teams)
+                await seite.gehe_zu(url)
+                end = page.url or ""
+                erg["endadresse"] = end
+                erg["seite_ok"] = urlparse(end).path.rstrip("/") == urlparse(url).path.rstrip("/")
+                if not erg["seite_ok"]:
+                    erg["fehler"] = "Tipico hat auf eine andere Seite umgeleitet – Adresse prüfen"
+                links = await page.evaluate(_JS_LINKS)
+                erg["spiele_links"] = len({l["href"].split("#")[0] for l in links if "/event/" in l["href"]})
+                sp = spiele.get(liga)
+                if sp and erg["seite_ok"]:
+                    erg["testspiel"] = f"{sp['heim']} – {sp['auswaerts']}"
+                    try:
+                        await seite.finde_spiel(sp, tagesteams=self._tagesteams(sp))
+                        erg["spiel_ok"] = True
+                        erg["quoten"] = await seite.lese_markt()
+                        erg["markt_ok"] = True
+                    except Abbruch as ab:
+                        erg["fehler"] = ab.grund
+                        erg["spiel_ok"] = erg["spiel_ok"] or False
+                        erg["markt_ok"] = False if erg["spiel_ok"] else None
+            except NotAusAktiv:
+                raise
+            except SeitenProblem as sp_:
+                erg["fehler"] = getattr(sp_, "grund", str(sp_))
+            except Exception as ex:  # noqa: BLE001
+                erg["fehler"] = f"{type(ex).__name__}: {ex}"[:200]
+            finally:
+                await self.chrome.schliessen(page)
+            erg["ok"] = bool(erg["seite_ok"] and erg["spiele_links"] and erg["spiel_ok"] is not False and erg["markt_ok"] is not False)
+            self.db.protokoll("tipico", f"Selbsttest {liga}: {'in Ordnung' if erg['ok'] else erg['fehler'] or 'keine Spiele verlinkt'}",
+                              stufe="info" if erg["ok"] else "warnung")
+            aus.append(erg)
+        return aus
+
     async def status(self, *, anmelden: Callable[[], bool] | None = None) -> dict:
         """Nur die Vorbereitung darf die Sitzung wiederaufnehmen. Die Diagnose bleibt lesend."""
         self.notaus.pruefen()

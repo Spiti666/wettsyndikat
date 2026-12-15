@@ -27,6 +27,7 @@ from .db import DB, jetzt_utc
 from .notaus import NotAus, NotAusAktiv
 from .rechnung import AUSGAENGE, faire_wahrscheinlichkeiten
 from .teams import TeamZuordnung
+from .daten.referenzmaerkte import Referenzmaerkte
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,28 @@ def _ligaprofil(cfg, liga: str) -> str | None:
     except Exception:  # noqa: BLE001 – das Profil ist nur eine Zusatzinformation
         return None
 
+def _elo_info(cfg, teams, liga: str, heim: str, gast: str, tabelle: dict | None) -> dict | None:
+    """Elo beider Teams aus dem Zwischenspeicher des Historischen Checks (lädt nichts nach)."""
+    try:
+        from . import elo as E
+        from . import historie
+        st = historie.elo_stand(cfg, liga)
+    except Exception:  # noqa: BLE001 – Elo ist eine Zusatzinformation
+        return None
+    if not st or teams is None:
+        return None
+    def wert(name: str) -> float | None:
+        return next((w for t, w in st["wertung"].items() if teams.gleich(t, name)), None)
+    wh, wg = wert(heim), wert(gast)
+    if wh is None or wg is None:
+        return None
+    gespielt = [float(r.get("played") or 0) for r in ((tabelle or {}).get("all") or {}).values()]
+    spiele = int(min(gespielt)) if gespielt else 0
+    diff = wh - wg + st["heimvorteil"]
+    return {"heim": wh, "gast": wg, "diff": round(diff, 1), "p": E.wahrscheinlichkeiten(diff, st["parameter"]),
+            "anteil": E.elo_anteil(spiele, float(cfg.e("modell.elo_anteil", 0.5) or 0.0)), "spiele_saison": spiele}
+
+
 class Analyse:
     def __init__(self, cfg: Konfig, db: DB, chrome: Chrome, notaus: NotAus, fotmob: FotMob,
                  oddsportal: Oddsportal, tipico, teams: TeamZuordnung):
@@ -54,6 +77,7 @@ class Analyse:
         self.oddsportal = oddsportal
         self.tipico = tipico
         self.teams = teams
+        self.referenzmaerkte = Referenzmaerkte(cfg, teams) if teams is not None else None
         self.sem = asyncio.Semaphore(int(cfg.e("ablauf.max_parallele_spiele", 2)))
         self.aufgaben: dict[str, asyncio.Task] = {}
         limits = db.zustand("limit_modelle", {}) or {}
@@ -189,6 +213,13 @@ class Analyse:
             for seite in ("heim", "auswaerts"):
                 auf.setdefault(seite, {})["fehlend"] = (fotmob.get(seite) or {}).get("fehlend")
         ref, tip = await self.quoten_lesen(spiel, "analyse")
+        belastung = await self._belastung(spiel, pp) if self.cfg.e("zusatzdaten.belastung", True) else None
+        weitere = None
+        if self.referenzmaerkte is not None and self.cfg.e("zusatzdaten.weitere_maerkte", True):
+            try:
+                weitere = await asyncio.to_thread(self.referenzmaerkte.fuer_spiel, spiel)
+            except Exception as ex:  # noqa: BLE001
+                self._log(spiel["id"], f"Weitere Märkte (football-data) nicht lesbar: {ex}", "warnung")
         heim_id = auswaerts_id = None
         if pp:
             gen = pp.get("general") or {}
@@ -198,10 +229,28 @@ class Analyse:
             spiel={**spiel, "heim_id": heim_id, "auswaerts_id": auswaerts_id}, referenz=ref, tipico=tip,
             tabelle=tabelle, tabelle_zeit=tab_zeit, spielseite=pp, spielseite_zeit=sp_zeit, aufstellung=auf,
             ligaprofil=_ligaprofil(self.cfg, spiel["liga"]),
+            elo=_elo_info(self.cfg, self.teams, spiel["liga"], spiel["heim"], spiel["auswaerts"], tabelle),
+            belastung=belastung, weitere_maerkte=weitere,
         )
         self.db.ausfuehren("INSERT INTO datenpakete(spiel_id, art, text, json, zeit) VALUES(?,?,?,?,?)",
                            (spiel["id"], "paket", text, json.dumps(daten, ensure_ascii=False, default=str), jetzt_utc()))
         return text, daten
+
+    async def _belastung(self, spiel: dict, pp: dict | None) -> dict | None:
+        """Ruhetage, Spiele der letzten 14 Tage und nächstes Pflichtspiel beider Teams (FotMob-Teamseiten)."""
+        gen = (pp or {}).get("general") or {}
+        ids = {"heim": (gen.get("homeTeam") or {}).get("id"), "auswaerts": (gen.get("awayTeam") or {}).get("id")}
+        aus = {}
+        for seite, tid in ids.items():
+            if not tid:
+                continue
+            try:
+                aus[seite] = self.fotmob.belastung(await self.fotmob.team(str(tid)), spiel["anpfiff"], spiel["id"])
+            except (NotAusAktiv, asyncio.CancelledError):
+                raise
+            except Exception as ex:  # noqa: BLE001
+                self._log(spiel["id"], f"FotMob-Teamseite nicht erreichbar: {ex}", "warnung")
+        return aus or None
 
     # -- Prompts --------------------------------------------------------------------------
     def _fuelle(self, vorlage: str, **werte: Any) -> str:

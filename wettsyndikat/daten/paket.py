@@ -49,6 +49,37 @@ def quoten_text(titel: str, q: dict | None) -> list[str]:
             f"1 = {_q(v['1'])} | X = {_q(v['X'])} | 2 = {_q(v['2'])}"]
 
 
+def belastung_text(b: dict | None) -> str:
+    if not b:
+        return NF
+    teile = []
+    if b.get("ruhetage") is not None:
+        vor = b.get("letztes") or {}
+        teile.append(f"{_k1(b['ruhetage'])} Tage Pause seit {vor.get('wettbewerb', '?')} gegen {vor.get('gegner', '?')}")
+    teile.append(f"{b.get('spiele_14_tage', 0)} Pflichtspiele in den letzten 14 Tagen")
+    n = b.get("naechstes")
+    if n:
+        teile.append(f"nächstes Spiel in {_k1(n['tage'])} Tagen ({n.get('wettbewerb', '?')} gegen {n.get('gegner', '?')})")
+    return "; ".join(teile)
+
+
+def maerkte_text(w: dict, modell: dict | None, heim: str) -> list[str]:
+    """Über/Unter und Handicap: Marktquote und Modellschätzung (nur Zusatzinformation, 1X2 bleibt der Markt)."""
+    z = ["[Weitere Märkte, Referenz] (Quelle: football-data.co.uk – nur Information, gewettet wird 1X2)"]
+    ou = w.get("ueber_unter")
+    if ou:
+        a, b = 1 / ou["ueber"], 1 / ou["unter"]
+        z.append(f"- Über/Unter 2,5 ({ou['anbieter']}): Über {_q(ou['ueber'])}, Unter {_q(ou['unter'])}, "
+                 f"fair Über {_p(a / (a + b))}" + (f"; Statistikmodell Über {_p(modell['ueber_2_5'])}"
+                                                   if modell and modell.get("ueber_2_5") is not None else ""))
+    ah = w.get("handicap")
+    if ah:
+        linie = f"{ah['linie']:+.2f}".replace(".", ",")
+        z.append(f"- Asiatisches Handicap ({ah['anbieter']}): {heim} {linie} zu {_q(ah['heim'])}, Gegenseite {_q(ah['gast'])}. "
+                 "Die Linie zeigt, wie viele Tore Vorsprung der Markt dem Heimteam zutraut.")
+    return z
+
+
 def _fotmob_kontext(spielseite: dict, spiel: dict, teamnamen: dict[str, str]) -> dict[str, list[str]]:
     content = spielseite.get("content") or {}
     kontext: dict[str, list[str]] = {}
@@ -86,7 +117,8 @@ def _fotmob_kontext(spielseite: dict, spiel: dict, teamnamen: dict[str, str]) ->
 
 def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabelle: dict | None,
                tabelle_zeit: str | None, spielseite: dict | None, spielseite_zeit: str | None,
-               aufstellung: dict | None, ligaprofil: str | None = None) -> tuple[str, dict]:
+               aufstellung: dict | None, ligaprofil: str | None = None, elo: dict | None = None,
+               belastung: dict | None = None, weitere_maerkte: dict | None = None) -> tuple[str, dict]:
     """Liefert (Text für die Modelle, strukturierte Daten fürs Logbuch)."""
     heim, gast = spiel["heim"], spiel["auswaerts"]
     hid, gid = str(spiel.get("heim_id") or ""), str(spiel.get("auswaerts_id") or "")
@@ -150,9 +182,17 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
     else:
         z.append(f"[Tabelle, Bilanz, Form, xG] {NF}")
     z.append("")
-    tormodell = M.berechne(tabelle, hid, gid) if tabelle else None
+    tormodell = M.mit_elo(M.berechne(tabelle, hid, gid) if tabelle else None, elo)
     if tormodell:
         z += M.text(tormodell, heim, gast)
+        z.append("")
+    if belastung:
+        z.append("[Belastung, alle Wettbewerbe ohne Testspiele] (Quelle: fotmob.com)")
+        for key, name in (("heim", heim), ("auswaerts", gast)):
+            z.append(f"- {name}: {belastung_text(belastung.get(key))}")
+        z.append("")
+    if weitere_maerkte:
+        z += maerkte_text(weitere_maerkte, tormodell, heim)
         z.append("")
     if ligaprofil:
         z.append(ligaprofil)
@@ -194,7 +234,7 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
     daten: dict[str, Any] = {
         "referenz": referenz, "tipico": tipico, "fair": fair,
         "aufstellung": aufstellung, "tabelle_zeit": tabelle_zeit, "spielseite_zeit": spielseite_zeit,
-        "fotmob_kontext": kontext, "modell": tormodell,
+        "fotmob_kontext": kontext, "modell": tormodell, "belastung": belastung, "weitere_maerkte": weitere_maerkte,
     }
     return "\n".join(z), daten
 

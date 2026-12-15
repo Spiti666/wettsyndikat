@@ -11,7 +11,7 @@ import json
 import logging
 import re
 import time
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import httpx
@@ -137,6 +137,47 @@ class FotMob:
                 eintrag["anzahl"] += 1
                 eintrag["beendet"] += bool(st.get("finished"))
         return tage, fehler
+
+    async def team(self, team_id: str) -> dict:
+        """Teamseite (alle Wettbewerbe: Liga, Pokal, Europapokal), eine Stunde zwischengespeichert."""
+        url = self._sel("team_url", "https://www.fotmob.com/teams/{id}/overview/team").format(id=team_id)
+        pp = await self.seite(url, max_alter=3600)
+        fb = pp.get("fallback") or {}
+        return fb.get(f"team-{team_id}") or pp
+
+    @staticmethod
+    def belastung(team_pp: dict, anpfiff: str, spiel_id: str | None = None) -> dict | None:
+        """Belastung vor einem Spiel: Ruhetage, Pflichtspiele der letzten 14 Tage, nächstes Spiel danach.
+
+        Testspiele zählen nicht. Alle Wettbewerbe (Liga, Pokal, Europapokal) zählen mit."""
+        fx = (((team_pp.get("fixtures") or {}).get("allFixtures") or {}).get("fixtures")) or []
+        ziel = zeit.parse(anpfiff)
+        if ziel is None:
+            return None
+        pflicht = []
+        for f in fx:
+            st = f.get("status") or {}
+            t = f.get("tournament") or {}
+            name = str(t.get("name") or "")
+            if not st.get("utcTime") or st.get("cancelled") or "friendl" in name.lower() or str(f.get("id")) == str(spiel_id):
+                continue
+            pflicht.append((zeit.parse(st["utcTime"]), name, f))
+        pflicht.sort(key=lambda x: x[0])
+        vorher = [p for p in pflicht if p[0] < ziel - timedelta(hours=3)]
+        nachher = [p for p in pflicht if p[0] > ziel + timedelta(hours=3)]
+        if not vorher and not nachher:
+            return None
+        letzte = vorher[-1] if vorher else None
+        naechste = nachher[0] if nachher else None
+        return {
+            "ruhetage": round((ziel - letzte[0]).total_seconds() / 86400, 1) if letzte else None,
+            "letztes": {"wettbewerb": letzte[1], "datum": zeit.iso(letzte[0]),
+                        "gegner": ((letzte[2].get("opponent") or {}).get("name"))} if letzte else None,
+            "spiele_14_tage": sum(1 for p in vorher if p[0] >= ziel - timedelta(days=14)),
+            "naechstes": {"wettbewerb": naechste[1], "datum": zeit.iso(naechste[0]),
+                          "gegner": ((naechste[2].get("opponent") or {}).get("name")),
+                          "tage": round((naechste[0] - ziel).total_seconds() / 86400, 1)} if naechste else None,
+        }
 
     async def spiel(self, spiel_id: str, url: str | None = None, *, max_alter: float = 0) -> dict:
         return await self.seite(url or self._sel("spiel_url").format(id=spiel_id), max_alter=max_alter)

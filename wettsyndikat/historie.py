@@ -23,7 +23,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
-from . import modell
+from . import elo, modell
 from . import rechnung as R
 from .config import DATEN_DIR, Konfig
 
@@ -36,6 +36,10 @@ QUOTEN_BEREICHE = ((1.0, 1.6), (1.6, 2.2), (2.2, 3.0), (3.0, 5.0), (5.0, 99.0))
 REFERENZ_SPALTEN = (("PSCH", "PSCD", "PSCA"), ("PSH", "PSD", "PSA"), ("BFECH", "BFECD", "BFECA"),
                     ("BFEH", "BFED", "BFEA"), ("AvgCH", "AvgCD", "AvgCA"), ("AvgH", "AvgD", "AvgA"))
 WETT_SPALTEN = (("B365H", "B365D", "B365A"), ("AvgH", "AvgD", "AvgA"))
+# Über/Unter 2,5 Tore: Referenz (scharf, Schluss zuerst) und Wettquote
+OU_REFERENZ = (("PC>2.5", "PC<2.5"), ("P>2.5", "P<2.5"), ("BFEC>2.5", "BFEC<2.5"), ("BFE>2.5", "BFE<2.5"),
+               ("AvgC>2.5", "AvgC<2.5"), ("Avg>2.5", "Avg<2.5"))
+OU_WETT = (("B365>2.5", "B365<2.5"), ("Avg>2.5", "Avg<2.5"))
 
 
 def saison_codes(heute: date, anzahl: int) -> list[str]:
@@ -60,6 +64,14 @@ def _quoten(r: Mapping[str, str], spalten: Iterable[tuple[str, str, str]]) -> tu
     return None, None
 
 
+def _paar(r: Mapping[str, str], spalten: Iterable[tuple[str, str]]) -> dict | None:
+    for s in spalten:
+        q = [_zahl(r, k) for k in s]
+        if all(x and x > 1.0 for x in q):
+            return {"ueber": q[0], "unter": q[1]}
+    return None
+
+
 def zeile(r: Mapping[str, str]) -> dict | None:
     """Eine CSV-Zeile → Spiel (oder ``None`` bei unvollständigen Daten)."""
     r = {(k or "").lstrip("﻿").strip(): v for k, v in r.items()}
@@ -82,7 +94,8 @@ def zeile(r: Mapping[str, str]) -> dict | None:
     return {"datum": datum.isoformat(), "heim": heim, "gast": gast, "tore_heim": th, "tore_gast": tg,
             "ergebnis": "1" if th > tg else "2" if tg > th else "X",
             "xg_heim": _zahl(r, "HxG"), "xg_gast": _zahl(r, "AxG"),
-            "referenz": ref, "referenz_quelle": ref_quelle, "wettquote": wett}
+            "referenz": ref, "referenz_quelle": ref_quelle, "wettquote": wett,
+            "ou_referenz": _paar(r, OU_REFERENZ), "ou_wettquote": _paar(r, OU_WETT)}
 
 
 def lese_csv(text: str) -> list[dict]:
@@ -137,8 +150,12 @@ def _tabelle(heim: dict, auswaerts: dict, xg: dict) -> dict:
     }
 
 
-def nachspielen(saisons: Mapping[str, list[dict]], *, min_spiele: int = 4) -> list[dict]:
-    """Modell-Wahrscheinlichkeiten für jedes Spiel – nur aus vorher bekannten Spielen derselben Saison."""
+def nachspielen(saisons: Mapping[str, list[dict]], *, min_spiele: int = 4, elo_basis: float = 0.35) -> list[dict]:
+    """Modell-Wahrscheinlichkeiten für jedes Spiel – nur aus vorher bekannten Spielen derselben Saison.
+
+    Zusätzlich ``p_elo`` (Elo über alle früheren Spiele) und ``p_modell_elo`` (Tormodell mit Elo gemischt,
+    wie live im Statistikmodell)."""
+    elo_je_spiel = {(s["datum"], s["heim"], s["gast"]): s for s in elo.mit_wahrscheinlichkeiten(saisons)}
     aus = []
     for saison in sorted(saisons):
         heim: dict[str, list[float]] = {}
@@ -151,7 +168,12 @@ def nachspielen(saisons: Mapping[str, list[dict]], *, min_spiele: int = 4) -> li
             if n_h >= min_spiele and n_g >= min_spiele and h in heim and g in ausw:
                 m = modell.berechne(_tabelle(heim, ausw, xg), h, g)
                 if m:
-                    aus.append({**sp, "saison": saison, "p_modell": m["p"], "ueber_2_5": m["ueber_2_5"]})
+                    e = elo_je_spiel.get((sp["datum"], h, g))
+                    eintrag = {**sp, "saison": saison, "p_modell": m["p"], "ueber_2_5": m["ueber_2_5"]}
+                    if e:
+                        w = elo.elo_anteil(min(n_h, n_g), elo_basis)
+                        eintrag.update(p_elo=e["p_elo"], p_modell_elo=elo.mischen(m["p"], e["p_elo"], w), elo_diff=e["elo_diff"])
+                    aus.append(eintrag)
             heim.setdefault(h, [0, 0, 0])
             ausw.setdefault(g, [0, 0, 0])
             heim[h] = [heim[h][0] + 1, heim[h][1] + sp["tore_heim"], heim[h][2] + sp["tore_gast"]]
@@ -214,8 +236,13 @@ def auswerten(spiele: list[dict], *, gewicht: float = 0.25, min_edge: float = 0.
             fair = R.faire_wahrscheinlichkeiten(s["referenz"])
             mit_markt.append({**s, "p_markt": fair, "p_mischung": _mischung(fair, s["p_modell"], gewicht)})
     vergleich = []
-    for name, k in (("Statistikmodell", "p_modell"), ("Markt (fair)", "p_markt"),
-                    (f"Mischung ({round((1 - gewicht) * 100)} % Markt, {round(gewicht * 100)} % Modell)", "p_mischung")):
+    for s in mit_markt:
+        if s.get("p_modell_elo"):
+            s["p_mischung_elo"] = _mischung(s["p_markt"], s["p_modell_elo"], gewicht)
+    for name, k in (("Statistikmodell", "p_modell"), ("Elo", "p_elo"), ("Statistikmodell mit Elo", "p_modell_elo"),
+                    ("Markt (fair)", "p_markt"),
+                    (f"Mischung ({round((1 - gewicht) * 100)} % Markt, {round(gewicht * 100)} % Modell)", "p_mischung"),
+                    (f"Mischung mit Elo ({round((1 - gewicht) * 100)} % Markt)", "p_mischung_elo")):
         werte = [s for s in mit_markt if s.get(k)]
         if not werte:
             continue
@@ -225,9 +252,12 @@ def auswerten(spiele: list[dict], *, gewicht: float = 0.25, min_edge: float = 0.
             "rps": R.mittel(R.rps(s[k], s["ergebnis"]) for s in werte),
             "trefferquote": sum(1 for s in werte if max(R.AUSGAENGE, key=lambda a: s[k][a]) == s["ergebnis"]) / len(werte),
         })
-    b_markt = next((v["brier"] for v in vergleich if v["schluessel"] == "p_markt"), None)
+    # Skill immer auf denselben Spielen wie der Markt rechnen
     for v in vergleich:
-        v["skill"] = (1 - v["brier"] / b_markt) if b_markt and v["schluessel"] != "p_markt" else None
+        k = v["schluessel"]
+        gleiche = [s for s in mit_markt if s.get(k)]
+        bm = R.mittel(R.brier(s["p_markt"], s["ergebnis"]) for s in gleiche)
+        v["skill"] = (1 - v["brier"] / bm) if bm and k != "p_markt" else None
     filter_ = [{"min_edge": e, "modell": _wetten(mit_markt, "p_modell", e), "mischung": _wetten(mit_markt, "p_mischung", e)}
                for e in EDGE_STUFEN]
     bereiche = [{"von": a, "bis": b, **_wetten(mit_markt, "p_mischung", min_edge, (a, b))} for a, b in QUOTEN_BEREICHE]
@@ -241,8 +271,51 @@ def auswerten(spiele: list[dict], *, gewicht: float = 0.25, min_edge: float = 0.
                                  "p_mittel": sum(p for p, _ in punkte) / len(punkte),
                                  "haeufigkeit": sum(1 for _, t in punkte if t) / len(punkte)})
     return {"spiele": n, "mit_markt": len(mit_markt), "profil": profil, "vergleich": vergleich,
+            "ueber_unter": ueber_unter(alle, min_edge),
             "filter": filter_, "quotenbereiche": bereiche, "kalibrierung": kalibrierung,
             "gewicht": gewicht, "min_edge": min_edge}
+
+
+def ueber_unter(spiele: list[dict], min_edge: float = 0.04) -> dict | None:
+    """Über/Unter 2,5 Tore: Modell gegen fairen Markt, Papierwetten zur Wettquote je Mindest-Edge."""
+    werte = []
+    for s in spiele:
+        if s.get("ueber_2_5") is None:
+            continue
+        ja = (s["tore_heim"] + s["tore_gast"]) > 2
+        ref = s.get("ou_referenz")
+        fair = None
+        if ref:
+            summe = 1 / ref["ueber"] + 1 / ref["unter"]
+            fair = (1 / ref["ueber"]) / summe
+        werte.append((float(s["ueber_2_5"]), fair, ja, s.get("ou_wettquote")))
+    if not werte:
+        return None
+    mit_markt = [w for w in werte if w[1] is not None]
+    b_modell = R.mittel((p - ja) ** 2 for p, _, ja, _ in mit_markt) if mit_markt else None
+    b_markt = R.mittel((f - ja) ** 2 for _, f, ja, _ in mit_markt) if mit_markt else None
+    filter_ = []
+    for e in EDGE_STUFEN:
+        n = treffer = 0
+        gewinn = 0.0
+        for p, _, ja, q in werte:
+            if not q:
+                continue
+            kand = [("ueber", p, q["ueber"], ja), ("unter", 1 - p, q["unter"], not ja)]
+            seite, pw, quote, gewonnen = max(kand, key=lambda k: R.edge(k[1], k[2]))
+            if R.edge(pw, quote) < e - 1e-12:
+                continue
+            n += 1
+            treffer += bool(gewonnen)
+            gewinn += (quote - 1) if gewonnen else -1
+        filter_.append({"min_edge": e, "wetten": n, "treffer": treffer, "trefferquote": treffer / n if n else None,
+                        "gewinn": round(gewinn, 2), "roi": gewinn / n if n else None})
+    return {"spiele": len(werte), "mit_markt": len(mit_markt),
+            "anteil_ueber": sum(1 for w in werte if w[2]) / len(werte),
+            "p_modell": R.mittel(w[0] for w in werte),
+            "brier_modell": b_modell, "brier_markt": b_markt,
+            "skill": (1 - b_modell / b_markt) if b_modell is not None and b_markt else None,
+            "filter": filter_}
 
 
 def check(cfg: Konfig, liga: str, *, neu: bool = False, heute: date | None = None,
@@ -250,7 +323,8 @@ def check(cfg: Konfig, liga: str, *, neu: bool = False, heute: date | None = Non
           gewicht: float | None = None) -> dict:
     """Laden, nachspielen, auswerten – Ergebnis für die Oberfläche."""
     daten = lade(cfg, liga, neu=neu, heute=heute, holen=holen, ordner=ordner)
-    spiele = nachspielen(daten["saisons"], min_spiele=int(cfg.e("historie.min_spiele", 4) or 4))
+    spiele = nachspielen(daten["saisons"], min_spiele=int(cfg.e("historie.min_spiele", 4) or 4),
+                         elo_basis=float(cfg.e("modell.elo_anteil", 0.35) or 0.0))
     w = float(gewicht if gewicht is not None else cfg.e("tipps.modell_gewicht", 0.25) or 0.25)
     alle = [s for v in daten["saisons"].values() for s in v]
     erg = auswerten(spiele, gewicht=w, min_edge=float(cfg.f("regeln.min_edge")), alle_spiele=alle)
@@ -284,7 +358,31 @@ def profil_text(cfg: Konfig, liga: str, ordner: Path | None = None) -> str | Non
             f"Ø {tore:.2f} Tore je Spiel.".replace(f"{tore:.2f}", f"{tore:.2f}".replace(".", ",")))
 
 
-__all__ = ["saison_codes", "zeile", "lese_csv", "lade", "nachspielen", "auswerten", "check", "profil_text"]
+_ELO_CACHE: dict[tuple, dict | None] = {}
+
+
+def elo_stand(cfg: Konfig, liga: str, ordner: Path | None = None) -> dict | None:
+    """Aktuelle Elo-Wertung einer Liga aus dem Zwischenspeicher (lädt nichts nach)."""
+    code = (cfg.sel("historie.ligen") or {}).get(liga)
+    ordner = ordner or CACHE
+    if not code or not ordner.exists():
+        return None
+    dateien = sorted(ordner.glob(f"{code}_*.csv"))
+    schluessel = (str(ordner), code, tuple((d.name, d.stat().st_mtime) for d in dateien))
+    if schluessel not in _ELO_CACHE:
+        saisons = {}
+        for d in dateien:
+            try:
+                spiele = lese_csv(d.read_text(encoding="utf-8"))
+            except OSError:
+                continue
+            if spiele:
+                saisons[d.stem.split("_", 1)[1]] = spiele
+        _ELO_CACHE[schluessel] = elo.stand(saisons) if saisons else None
+    return _ELO_CACHE[schluessel]
+
+
+__all__ = ["saison_codes", "zeile", "lese_csv", "lade", "nachspielen", "auswerten", "check", "profil_text", "elo_stand", "ueber_unter"]
 
 
 def _beispiel() -> Any:  # pragma: no cover - Handtest: python -m wettsyndikat.historie

@@ -393,7 +393,11 @@ def bewerte(db: DB, cfg: Konfig, spiel_id: str, *, speichern: bool = True) -> di
         bew["marge"] = R.marge(_quoten(ref_row))
     bew["modell"] = _tormodell(db, spiel_id)
     bew["ausfaelle"] = _ausfaelle(db, spiel_id)
-    bew["prognose"] = tipps.prognose(bew, **tipps.optionen(db, cfg))   # Stand für die Tipp-Auswertung
+    paket = _paket_json(db, spiel_id)
+    bew["weitere_maerkte"] = paket.get("weitere_maerkte")
+    bew["belastung"] = paket.get("belastung")
+    bew["liga"] = spiel["liga"]
+    bew["prognose"] = tipps.prognose(bew, **tipps.optionen(db, cfg, spiel["liga"]))   # Stand für die Tipp-Auswertung
     bew["anzeige"] = anzeige(bew.get("ampel"), bew.get("code"), bew, float(cfg.e("regeln.knapp_ab_edge", 0.0) or 0.0))
     if speichern:
         letzte = db.letzte_bewertung(spiel_id)

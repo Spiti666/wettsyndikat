@@ -120,6 +120,22 @@ Die App wurde im Hintergrund neu gestartet. Chrome, KI-Brücke und Zeitplan wurd
 - Die Oberfläche holt den Kalender im Hintergrund, die Übersicht wartet nie darauf. Cache-Version `v=1218`.
 - Neue Tests `tests/test_20_kalender.py`.
 
+**Vierter Nachtrag am 15. Dezember: 13 Ideen umgesetzt (Punkte 1–4, 6–8, 13, 15–20 der Ideenliste).**
+
+- **CLV je Stimme** (`auswertung.clv_stimmen`): je Stimme die Wette mit dem höchsten Edge zur Tipico-Quote, CLV gegen die faire Schlussquote und Anteil richtig vorhergesagter Marktbewegungen.
+- **Elo** (`elo.py`): Wertung über alle geladenen Spielzeiten (K 22, Heimvorteil 60, Rücksetzen um ein Drittel zwischen Spielzeiten, Aufsteiger −60), geordnetes Logit für 1X2, Parameter je Saison nur aus früheren Spielen. Im Statistikmodell 50 % (am Saisonanfang mehr). Rückblick drei Spielzeiten: Brier in allen fünf Ligen besser als das Tormodell allein; 50 % schlug 35 % in vier von fünf Ligen. Sieben Vereinsnamen von football-data in `teams.yaml` ergänzt.
+- **Gewichte je Liga**: `modell_gewicht_lernen` lernt zusätzlich je Liga ab `tipps.min_spiele_liga_gewicht` Spielen; `tipps.optionen(db, cfg, liga)`.
+- **Belastung** (`FotMob.team`, `FotMob.belastung`): Ruhetage, Pflichtspiele der letzten 14 Tage und nächstes Spiel aus den Teamseiten (alle Wettbewerbe, ohne Testspiele); im Datenpaket und im Spieldetail.
+- **Weitere Märkte** (`daten/referenzmaerkte.py`, `tipps.maerkte`, `tipps.doppelte_chancen`, `modell.handicap`): Über/Unter und Asiatisches Handicap mit Quoten aus football-data `fixtures.csv`, Doppelte Chance als Splitwette aus den Tipico-1X2-Quoten, beide treffen ohne Quote. Auswertung `maerkte_auswertung` auf dem Papier. Historischer Check um Über/Unter ergänzt: Skill −4 % bis −7 %, Rendite negativ.
+- **Mehrere Tage laden** (`App.spieltage_laden`, `POST /api/spieltage/laden`): „Wochenende laden“ Fr–Mo, spielfreie Tage laut Kalender werden übersprungen, höchstens zehn Tage.
+- **Teamseite** (`#/team/<Name>`, `GET /api/team`): Tabelle und Form (FotMob), Elo-Rang, Belastung, alle Spiele mit Tipp und Ampel, Trefferquote und Abweichung unseres Konsenses vom Markt.
+- **Verlauf im Spieldetail** (`App.verlauf`): Konsens je Runde als Balken, faire Marktwahrscheinlichkeit und Tipico (1/Quote) als Linien über die Zeit.
+- **Tipico-Selbsttest** (`TipicoAusfuehrung.selbsttest`, `POST /api/tipico/selbsttest`): je Liga Seite, verlinkte Spiele, Spielsuche und 3-Weg-Markt eines anstehenden Spiels; nur lesen, unter derselben Sperre wie Wetten.
+- **Tagesbericht** (`GET /api/tagesbericht`): heute geplante Spiele je Liga, gestrige Tipps, Wetten und Papier-Kombis, KI-Läufe und Warnungen (unklare Wetten, Limits, Sicherung, Selbsttest, Chrome).
+- **Datenbank-Sicherung** (`sicherung.py`): täglich per SQLite-Backup-API nach `daten/sicherungen`, 14 Tage, manuell anlegen und mit Bestätigung zurückspielen (vorher automatische Sicherung des aktuellen Stands).
+- **KI-Laufzeit** (`auswertung.ki_laufzeit`): Läufe, Dauer, Fehler und Limit-Treffer je Modell, Liga und Tag.
+- Tägliche Pflege im Zeitplan (`App.taegliche_pflege`): Sicherung und Auffrischen der Spielzeiten im Hintergrund. Schalter unter `zusatzdaten` (in Tests aus). Cache-Version `v=1219`. Neue Tests `tests/test_21_fortschritt.py` (20 Tests).
+
 ## 5. Für die Übernahme im Betrieb
 
 - **Start und Logins.** `installieren.bat` richtet Python-Umgebung und Node-Brücke ein. Claude Code und Antigravity brauchen ihre lokalen Logins. `chrome_starten.bat` richtet das separate Chrome-Profil ein. Dann `start.bat` aufrufen oder `.\.venv\Scripts\pythonw.exe -B -m wettsyndikat.betrieb --ohne-browser` verwenden. Die Überwachung startet den Server nach einem Fehlercode bis zu dreimal neu. NOT-AUS beendet die Überwachung. Die Diagnose liegt unter `daten/betrieb.log`.

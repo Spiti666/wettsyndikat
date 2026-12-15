@@ -31,7 +31,10 @@ def cfg(tmp_path) -> Konfig:
                  "adapter.Claude": "browser", "adapter.Gemini": "browser",
                  # NOT-AUS beendet in Tests nicht den Testprozess (eigener Test in test_12)
                  "notaus.alles_schliessen": False,
-                 "vorbereitung.aktiv": False,  # nur explizite Tests mit simulierten Quellen starten sie
+                 "vorbereitung.aktiv": False,
+                 # keine Netzabrufe für Zusatzdaten in Tests (eigene Tests mit nachgebauten Quellen)
+                 "zusatzdaten.belastung": False, "zusatzdaten.weitere_maerkte": False,
+                 "zusatzdaten.historie_auffrischen": False,  # nur explizite Tests mit simulierten Quellen starten sie
                  # Tests laufen immer mit den Standardwerten des Bauauftrags – unabhängig von den eigenen Einstellungen
                  "grenzen.standardeinsatz": 1.0, "grenzen.max_einsatz": 2.0, "grenzen.max_tageseinsatz": 8.0,
                  "grenzen.tagesverlustlimit": 6.0, "grenzen.wochenverlustlimit": 15.0,

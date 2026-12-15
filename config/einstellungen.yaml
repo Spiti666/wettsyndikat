@@ -61,6 +61,17 @@ historie:
 tipps:
   modell_gewicht: 0.25           # Anteil des Statistikmodells im Prognose-Tipp (Rest: Konsens der Analysten)
   min_spiele_modell_gewicht: 20  # ab so vielen ausgewerteten Spielen lernt die App das Gewicht selbst (10–50 %)
+  min_spiele_liga_gewicht: 20    # ab so vielen Spielen einer Liga gilt dort ein eigenes gelerntes Gewicht
+
+# Statistikmodell der App (Tormodell aus Tabelle und xG, dazu Elo über mehrere Spielzeiten)
+modell:
+  elo_anteil: 0.5                # Elo-Anteil im Statistikmodell; am Saisonanfang automatisch höher (Historischer Check: 0,5 am besten)
+
+# Zusatzdaten für das Datenpaket und die tägliche Pflege (alles nur lesen)
+zusatzdaten:
+  belastung: true                # Ruhetage und Spiele der letzten 14 Tage (FotMob-Teamseiten)
+  weitere_maerkte: true          # Über/Unter und Asiatisches Handicap (football-data.co.uk fixtures.csv)
+  historie_auffrischen: true     # Spielzeiten für Elo und Ligaprofil einmal am Tag auffrischen
 
 # Tagesprogramm bis zur manuellen Bestätigung. Erteilt niemals einen Wettauftrag.
 vorbereitung:

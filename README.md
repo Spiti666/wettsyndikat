@@ -20,6 +20,10 @@
 - **Fünf Ligen:** 1. und 2. Bundesliga, Premier League, Serie A und LaLiga, als Kürzel mit Länderflagge.
 - **Laufender Kalender** in der Übersicht: heute in der Mitte, 15 Tage zurück und voraus, mit den Flaggen der Länder, die an einem Tag spielen.
 - **Historischer Check** (Idee aus ProphitBet): das Statistikmodell über drei Spielzeiten von football-data.co.uk nachgespielt, mit Kalibrierung und Rendite je Mindest-Edge.
+- **Elo und Belastung im Statistikmodell:** Elo-Stärke über mehrere Spielzeiten (im Rückblick in allen fünf Ligen besser als das Tormodell allein), dazu Ruhetage und Spiele aller Wettbewerbe der letzten 14 Tage.
+- **Weitere Märkte auf dem Papier:** Über/Unter 2,5, beide treffen, Doppelte Chance (als Splitwette bei Tipico) und Asiatisches Handicap – mit Marktquote, Edge und eigener Auswertung, ohne echte Wetten.
+- **Tagesbericht, Teamseite und Verlauf:** Morgenkarte mit Plan, gestriger Bilanz und Warnungen; je Team Tabelle, Elo, Form und Trefferquote unserer Tipps; im Spiel der Verlauf der Einschätzung von Runde zu Runde und der Quoten bis zum Anpfiff.
+- **Betrieb:** „Wochenende laden“ (Fr–Mo auf einmal), Tipico-Selbsttest je Liga, tägliche Datenbank-Sicherung mit 14 Tagen Aufbewahrung, CLV je Stimme und KI-Laufzeit in der Auswertung.
 - **Weboberfläche** mit Live-Denken der Analysten und **NOT-AUS**.
 - **Logbuch** mit Schattenwetten, Schlussquote und CLV, CSV-Export und Auswertung (Brier-Score, Debatten-, Filter- und Übersteuert-Check).
 
@@ -238,6 +242,17 @@ Der Mauszeiger auf der Stufe zeigt den Grund. Ab welchem Edge „knapp“ gilt, 
 
 Das Ligaprofil steht auch im Datenpaket der Analysten. Die Rangliste der Stimmen nennt zusätzlich RPS, Skill gegenüber dem Markt und MAPD. Die Liga-Kürzel tragen Länderflaggen. Flaggen und Kennzahlen stammen aus [ProphitBet](https://github.com/kochlisGit/ProphitBet-Soccer-Bets-Predictor) (MIT-Lizenz, Hinweis in `wettsyndikat/web/flaggen/LIZENZ.txt`).
 
+**Elo, Belastung, Gewichte je Liga.** Das Statistikmodell mischt das Tormodell (Tabelle, xG) mit Elo (Standard 50 %, am Saisonanfang mehr, Einstellung `modell.elo_anteil`). Elo läuft über alle geladenen Spielzeiten von football-data.co.uk; die Spielzeiten frischt die App einmal am Tag auf. Im Historischen Check senkte Elo den Brier-Score in allen fünf Ligen (Skill gegenüber dem Markt z. B. Bundesliga −6,6 % → −4,7 %, LaLiga −6,9 % → −5,0 %). Das Datenpaket nennt zusätzlich die Belastung beider Teams (Ruhetage, Pflichtspiele der letzten 14 Tage, nächstes Spiel inklusive Europapokal und Pokal, von den FotMob-Teamseiten). Das Gewicht des Modells im Prognose-Tipp lernt die App ab 20 Spielen je Liga getrennt (`tipps.min_spiele_liga_gewicht`).
+
+**Weitere Märkte (nur Papier).** Jede Tippkarte und jedes Spieldetail zeigen:
+- **Doppelte Chance** 1X, 12, X2 als Splitwette: Der Einsatz wird so auf zwei 1X2-Tipps bei Tipico verteilt, dass beide gleich zahlen. Diese Quote ist bei Tipico wirklich erreichbar.
+- **Über/Unter 2,5** und **Asiatisches Handicap** mit Marktquote aus `fixtures.csv` von football-data.co.uk (erscheint meist ein bis drei Tage vor dem Spiel) und der Modellschätzung samt Edge.
+- **Beide treffen** nur mit Modellschätzung, weil es dort keine freie Marktquote gibt.
+
+Die App setzt keinen dieser Märkte. Die Auswertung rechnet sie auf dem Papier ab (Trefferquote, Brier, 1 € je Tipp mit Edge). Der Historische Check zeigt für Über/Unter in allen Ligen negativen Skill und negative Rendite – Value dort ist selten.
+
+**CLV je Stimme.** Die Auswertung prüft für Claude, Gemini, Statistikmodell, Konsens und Prognose-Tipp, ob ihre Wette die faire Schlussquote geschlagen hätte, und ob sich der Markt bis zum Anpfiff in ihre Richtung bewegte. Das ist der früheste ehrliche Hinweis auf echtes Können.
+
 **Papier-Kombis und Systemwetten.** Ab drei Spielen rechnet jede Kombi auch „n − 1 aus n“ vor: Auszahlung je Trefferzahl, Gewinnchance und Erwartungswert. Die App schreibt jeden Kombi-Vorschlag ohne Geld mit und friert ihn beim ersten Anpfiff ein. Liegen alle Endstände vor, wird je 1 € als Kombi und als System abgerechnet. Die Auswertung zeigt dazu die Trefferquote je Stufe („stark“ sollte etwa 60 % treffen), eine Rangliste aller Stimmen nach Brier-Score und die Bilanz der Papier-Kombis.
 
 **Formeln** (alle im Code, nachprüfbar):
@@ -370,6 +385,8 @@ Der Standard ist der **lokale Login** über die KI-Brücke. Browser und API sind
 
 | Problem | Lösung |
 |---|---|
+| Datenbank beschädigt oder versehentlich verändert | Einstellungen → Datenbank-Sicherung → „Zurückspielen“. Die App sichert täglich nach `daten\sicherungen` (14 Tage) und legt vor jeder Wiederherstellung eine weitere Sicherung an. |
+| Tipico-Adresse einer Liga stimmt nicht | Einstellungen → Tipico-Selbsttest. Er zeigt je Liga, ob die Seite, die Spielsuche und der 3-Weg-Markt funktionieren; die Adressen stehen in `config\selektoren.yaml` unter `tipico.liga_urls`. |
 | Server nicht erreichbar | Eine offene Seite sperrt die Bedienung und prüft die Verbindung alle drei Sekunden. Bleibt der Hinweis stehen, `start.bat` aufrufen und `daten\betrieb.log` prüfen. |
 | „Chrome nicht verbunden“ | Die automatische Vorbereitung versucht, das vorhandene App-Profil am Standardport 9222 zu öffnen. Falls nötig `chrome_starten.bat` starten und in der Übersicht auf „Chrome verbinden“ klicken. |
 | „Bitte bei [Seite] neu einloggen“ | Im App-Chrome-Fenster auf der Seite selbst einloggen. Die App wartet bis zu 15 Minuten und macht dann weiter. |
@@ -426,7 +443,9 @@ tipico\
 │  ├─ tipps.py       Prognose-Tipps und Kombi-Vorschläge
 │  ├─ kombibuch.py   Papier-Kombis mitschreiben und abrechnen
 │  ├─ auswertung.py  Brier, RPS, Skill, MAPD, Rangliste, Gewichte
-│  ├─ historie.py    Historischer Check (football-data.co.uk)
+│  ├─ historie.py    Historischer Check (football-data.co.uk), Über/Unter-Rückblick
+│  ├─ elo.py         Elo über mehrere Spielzeiten, geordnetes Logit für 1X2
+│  ├─ sicherung.py   tägliche Datenbank-Sicherung und Wiederherstellung
 │  ├─ teams.py       Vereinsnamen aller fünf Ligen zuordnen
 │  ├─ sperren.py     harte Sperren
 │  ├─ analyse.py     Runden 1–4, Kaltstart, Advocatus Diaboli
@@ -436,7 +455,7 @@ tipico\
 │  ├─ autopilot.py   Spieltag laden, Analyse 45 Min. vor Anpfiff, automatisch setzen
 │  ├─ ki.py          Client der KI-Brücke (Start, Status, Aufträge)
 │  ├─ adapter\       Claude und Gemini: lokal (Brücke), Browser oder API
-│  ├─ daten\         FotMob (Spielplan, Kalender), Kicker, Oddsportal, Datenpaket
+│  ├─ daten\         FotMob (Spielplan, Kalender, Belastung), Kicker, Oddsportal, weitere Märkte, Datenpaket
 │  ├─ tipico\        Ausführung nach Abschnitt 7.2
 │  └─ web\           Oberfläche (mit Länderflaggen aus ProphitBet, MIT-Lizenz)
 ├─ tests\            Abnahmetests (siehe TESTBERICHT.md)

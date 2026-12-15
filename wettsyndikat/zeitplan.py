@@ -70,6 +70,10 @@ class Zeitplan:
         except Exception:  # noqa: BLE001
             log.exception("Papier-Kombis nicht gespeichert")
         try:
+            self.app.taegliche_pflege()
+        except Exception:  # noqa: BLE001
+            log.exception("Tägliche Pflege fehlgeschlagen")
+        try:
             await self.app.autopilot.takt()
         except (NotAusAktiv, asyncio.CancelledError):
             raise

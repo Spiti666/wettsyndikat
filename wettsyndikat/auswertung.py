@@ -106,6 +106,7 @@ def logbuch(db: DB, *, von: str | None = None, bis: str | None = None) -> list[d
             "clv": wette["clv"] if wette else None,
             "ergebnis": s["ergebnis"],
             "endstand": f"{s['tore_heim']}:{s['tore_auswaerts']}" if s["tore_heim"] is not None else None,
+            "tore": (s["tore_heim"], s["tore_auswaerts"]) if s["tore_heim"] is not None else None,
             "gewinn": wette["gewinn"] if wette else None,
             "modell": (bd.get("modell") or {}).get("p"),
             "fair": bd.get("fair"),
@@ -274,7 +275,178 @@ def auswertung(db: DB, cfg: Konfig, *, von: str | None = None, bis: str | None =
         "rangliste": rangliste(eintraege),
         "modell_gewicht": modell_gewicht_lernen(db, cfg, logbuch(db)),
         "papier_kombis": kombibuch.bilanz(db, von=von, bis=bis),
+        "clv_stimmen": clv_stimmen(eintraege),
+        "weitere_maerkte": maerkte_auswertung(eintraege, float(cfg.f("regeln.min_edge"))),
+        "ki_laufzeit": ki_laufzeit(db, von=von, bis=bis),
     }
+
+
+def _stimmen(e: dict) -> dict[str, dict | None]:
+    stimmen = {m: _anteile_aus(e["modelle_letzte"].get(m), True) for m in MODELLE}
+    stimmen.update({"Statistikmodell": _anteile_aus(e.get("modell"), False),
+                    "Konsens": _anteile_aus(e.get("konsens"), False),
+                    "Prognose-Tipp": _anteile_aus((e.get("prognose") or {}).get("verteilung"), False)})
+    return stimmen
+
+
+def clv_stimmen(eintraege: list[dict]) -> dict:
+    """Schlägt eine Stimme den Schlussmarkt? Der zuverlässigste frühe Hinweis auf echtes Value.
+
+    Je Spiel und Stimme die „Wette, die sie gesetzt hätte“: der Ausgang mit dem höchsten Edge zur
+    Tipico-Quote bei der Analyse (nur wenn dieser Edge ≥ 0). CLV = Tipico-Quote / faire Schlussquote − 1.
+    Zusätzlich „Richtung“: Bewegte sich der faire Markt bis zum Anpfiff dorthin, wo die Stimme
+    vom Markt abwich? Über 50 % heißt: Die Stimme sieht Bewegungen voraus."""
+    werte: dict[str, dict[str, list]] = {}
+    spiele = 0
+    for e in eintraege:
+        schluss = ((e.get("schluss") or {}).get("fair"))
+        q = e.get("tipico")
+        start = _anteile_aus(e.get("fair"), False)
+        if not schluss or not q:
+            continue
+        spiele += 1
+        for name, p in _stimmen(e).items():
+            if not p:
+                continue
+            w = werte.setdefault(name, {"clv": [], "richtung": []})
+            tipp = max(R.AUSGAENGE, key=lambda a: R.edge(p[a], float(q[a])))
+            if R.edge(p[tipp], float(q[tipp])) >= 0:
+                w["clv"].append(R.clv(float(q[tipp]), 1 / float(schluss[tipp])))
+            if start:
+                a = max(R.AUSGAENGE, key=lambda x: p[x] - start[x])
+                bewegung = float(schluss[a]) - start[a]
+                if abs(p[a] - start[a]) >= 0.01 and abs(bewegung) >= 0.002:
+                    w["richtung"].append((p[a] - start[a]) * bewegung > 0)
+    zeilen = []
+    for name, w in werte.items():
+        zeilen.append({"name": name, "wetten": len(w["clv"]), "clv": R.mittel(w["clv"]),
+                       "positiv": (sum(1 for x in w["clv"] if x > 0) / len(w["clv"])) if w["clv"] else None,
+                       "richtung": (sum(w["richtung"]) / len(w["richtung"])) if w["richtung"] else None,
+                       "richtung_n": len(w["richtung"])})
+    zeilen.sort(key=lambda z: (z["clv"] is None, -(z["clv"] or 0)))
+    return {"spiele": spiele, "stimmen": zeilen}
+
+
+def _markt_treffer(m: dict, tore: tuple[int, int]) -> float | None:
+    """1 = gewonnen, 0 = verloren, 0,5 = halb (Viertel-Handicap), None = Rückgabe/unbekannt. Für Brier: Gewinnanteil."""
+    th, ta = tore
+    k = m.get("schluessel") or ""
+    if k == "ueber":
+        return float(th + ta > 2)
+    if k == "unter":
+        return float(th + ta < 3)
+    if k == "btts_ja":
+        return float(th > 0 and ta > 0)
+    if k == "btts_nein":
+        return float(not (th > 0 and ta > 0))
+    if k.startswith("dc_"):
+        erg = "1" if th > ta else "2" if ta > th else "X"
+        return float(erg in k[3:])
+    return None
+
+
+def _handicap_gewinn(m: dict, tore: tuple[int, int]) -> float | None:
+    """Gewinn je 1 € einer Handicap-Wette (Viertel-Linien halb/halb)."""
+    if m.get("quote") is None or m.get("linie") is None:
+        return None
+    linie = float(m["linie"]) * (1 if m["schluessel"] == "ah_heim" else -1)
+    diff = (tore[0] - tore[1]) * (1 if m["schluessel"] == "ah_heim" else -1)
+    linien = [linie - 0.25, linie + 0.25] if abs(linie * 4) % 2 == 1 else [linie]
+    g = 0.0
+    for teil in linien:
+        d = diff + teil
+        g += (float(m["quote"]) - 1) if d > 1e-9 else (0.0 if abs(d) < 1e-9 else -1.0)
+    return g / len(linien)
+
+
+def maerkte_auswertung(eintraege: list[dict], min_edge: float = 0.04) -> list[dict]:
+    """Über/Unter, beide treffen, Doppelte Chance und Handicap auf dem Papier.
+
+    Je Markt: wie oft der Favorit des Modells traf (gegen die vorhergesagte Häufigkeit), Brier und –
+    wo es eine Quote gab – 1 € auf jeden Tipp mit Edge ≥ Mindest-Edge."""
+    gruppen = {"tore": "Über/Unter 2,5", "btts": "Beide treffen", "dc": "Doppelte Chance (Splitwette)",
+               "handicap": "Asiatisches Handicap"}
+    st = {g: {"gruppe": g, "name": n, "anzahl": 0, "getroffen": 0.0, "p_summe": 0.0, "brier": [],
+              "wetten": 0, "gewinn": 0.0, "gewonnen": 0} for g, n in gruppen.items()}
+    for e in eintraege:
+        tore = e.get("tore")
+        maerkte = (e.get("prognose") or {}).get("maerkte") or []
+        if not tore or not maerkte:
+            continue
+        for m in maerkte:
+            g = st.get(m.get("gruppe"))
+            if g is None:
+                continue
+            if m["gruppe"] == "handicap":
+                gew = _handicap_gewinn(m, tore)
+                if m.get("favorit"):
+                    g["anzahl"] += 1
+                    g["getroffen"] += 1.0 if (gew or 0) > 0 else 0.0
+                    g["p_summe"] += float(m["wahrscheinlichkeit"])
+                if gew is not None and m.get("edge") is not None and m["edge"] >= min_edge:
+                    g["wetten"] += 1
+                    g["gewinn"] += gew
+                    g["gewonnen"] += gew > 0
+                continue
+            t = _markt_treffer(m, tore)
+            if t is None:
+                continue
+            g["brier"].append((float(m["wahrscheinlichkeit"]) - t) ** 2)
+            if m.get("favorit"):
+                g["anzahl"] += 1
+                g["getroffen"] += t
+                g["p_summe"] += float(m["wahrscheinlichkeit"])
+            if m.get("quote") and m.get("edge") is not None and m["edge"] >= min_edge:
+                g["wetten"] += 1
+                g["gewinn"] += (float(m["quote"]) - 1) if t else -1.0
+                g["gewonnen"] += bool(t)
+    aus = []
+    for g in st.values():
+        n, w = g["anzahl"], g["wetten"]
+        aus.append({"gruppe": g["gruppe"], "name": g["name"], "anzahl": n,
+                    "trefferquote": g["getroffen"] / n if n else None, "erwartet": g["p_summe"] / n if n else None,
+                    "brier": R.mittel(g["brier"]), "wetten": w, "gewonnen": g["gewonnen"],
+                    "gewinn": round(g["gewinn"], 2), "rendite": g["gewinn"] / w if w else None,
+                    "ohne_quote": g["gruppe"] == "btts"})
+    return aus
+
+
+def ki_laufzeit(db: DB, *, von: str | None = None, bis: str | None = None) -> dict:
+    """Dauer, Abbrüche und Limit-Treffer je Modell, je Liga und je Tag (aus den Analyse-Runden)."""
+    sql = ("SELECT r.spiel_id, r.modell, r.runde, r.status, r.fehler, r.start, r.ende, s.liga, s.datum FROM runden r "
+           "JOIN spiele s ON s.id = r.spiel_id WHERE r.runde NOT LIKE 'archiv:%' AND r.start IS NOT NULL")
+    params: list = []
+    if von:
+        sql += " AND s.datum >= ?"
+        params.append(von)
+    if bis:
+        sql += " AND s.datum <= ?"
+        params.append(bis)
+    zeilen = db.alle(sql, params)
+
+    def dauer(r: dict) -> float | None:
+        a, b = zeit.parse(r["start"]), zeit.parse(r["ende"]) if r.get("ende") else None
+        if a is None or b is None:
+            return None
+        return max(0.0, (b - a).total_seconds())
+
+    def gruppe(rs: list[dict]) -> dict:
+        d = [x for x in (dauer(r) for r in rs) if x is not None]
+        fehl = [r for r in rs if r["status"] in ("fehlgeschlagen", "abgebrochen")]
+        limit = [r for r in fehl if "limit" in str(r.get("fehler") or "").lower()]
+        d.sort()
+        return {"laeufe": len(rs), "fertig": sum(1 for r in rs if r["status"] == "fertig"),
+                "fehlgeschlagen": len(fehl), "limit": len(limit),
+                "dauer_mittel": R.mittel(d), "dauer_median": d[len(d) // 2] if d else None,
+                "dauer_summe": sum(d), "fehlerquote": len(fehl) / len(rs) if rs else None}
+
+    modelle = [{"name": m, **gruppe([r for r in zeilen if r["modell"] == m])}
+               for m in sorted({r["modell"] for r in zeilen})]
+    ligen = [{"name": lg, "spiele": len({r["spiel_id"] for r in zeilen if r["liga"] == lg}),
+              **gruppe([r for r in zeilen if r["liga"] == lg])} for lg in sorted({r["liga"] for r in zeilen})]
+    tage = [{"datum": t, **gruppe([r for r in zeilen if r["datum"] == t])}
+            for t in sorted({r["datum"] for r in zeilen}, reverse=True)[:14]]
+    return {"modelle": modelle, "ligen": ligen, "tage": tage, "laeufe": len(zeilen)}
 
 
 def tipp_auswertung(eintraege: list[dict]) -> dict:
@@ -372,22 +544,32 @@ def modell_gewicht_lernen(db: DB, cfg: Konfig, eintraege: list[dict] | None = No
 
     Erst ab ``tipps.min_spiele_modell_gewicht`` Spielen; begrenzt auf 10–50 %. Davor gilt der Standard."""
     eintraege = eintraege if eintraege is not None else logbuch(db)
-    paare = []
+    paare: list[tuple[float, float, str]] = []
     for e in eintraege:
         if e.get("ergebnis") in R.AUSGAENGE and e.get("modell") and e.get("konsens"):
             bm = _brier_aus(e["modell"], e["ergebnis"], False)
             bk = _brier_aus(e["konsens"], e["ergebnis"], False)
             if bm is not None and bk is not None:
-                paare.append((bm, bk))
+                paare.append((bm, bk, e.get("liga") or ""))
     standard = float(cfg.e("tipps.modell_gewicht", 0.25) or 0.0)
     mindest = int(cfg.e("tipps.min_spiele_modell_gewicht", 20) or 20)
+    mindest_liga = int(cfg.e("tipps.min_spiele_liga_gewicht", 20) or 20)
+
+    def lernen(werte: list[tuple[float, float, str]]) -> float:
+        gm = R.brier_gewichte({"modell": R.mittel(p[0] for p in werte), "konsens": R.mittel(p[1] for p in werte)})["modell"]
+        return round(min(0.5, max(0.1, gm)), 3)
+
+    ligen = {}
+    for liga in sorted({p[2] for p in paare if p[2]}):
+        werte = [p for p in paare if p[2] == liga]
+        ligen[liga] = ({"gewicht": lernen(werte), "spiele": len(werte), "gelernt": True} if len(werte) >= mindest_liga
+                       else {"gewicht": None, "spiele": len(werte), "gelernt": False})
     if len(paare) < mindest:
-        db.setze_zustand("tipps_modell_gewicht", None)
-        return {"gewicht": standard, "spiele": len(paare), "gelernt": False, "mindest": mindest}
-    gm = R.brier_gewichte({"modell": R.mittel(p[0] for p in paare), "konsens": R.mittel(p[1] for p in paare)})["modell"]
-    w = round(min(0.5, max(0.1, gm)), 3)
-    wert = {"gewicht": w, "spiele": len(paare), "gelernt": True, "mindest": mindest,
-            "datum": zeit.heute_lokal().isoformat()}
+        db.setze_zustand("tipps_modell_gewicht", {"gewicht": None, "ligen": ligen} if any(v["gelernt"] for v in ligen.values()) else None)
+        return {"gewicht": standard, "spiele": len(paare), "gelernt": False, "mindest": mindest,
+                "ligen": ligen, "mindest_liga": mindest_liga}
+    wert = {"gewicht": lernen(paare), "spiele": len(paare), "gelernt": True, "mindest": mindest,
+            "datum": zeit.heute_lokal().isoformat(), "ligen": ligen, "mindest_liga": mindest_liga}
     db.setze_zustand("tipps_modell_gewicht", wert)
     return wert
 
