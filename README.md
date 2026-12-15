@@ -23,6 +23,7 @@
 - **Elo und Belastung im Statistikmodell:** Elo-Stärke über mehrere Spielzeiten (im Rückblick in allen fünf Ligen besser als das Tormodell allein), dazu Ruhetage und Spiele aller Wettbewerbe der letzten 14 Tage.
 - **Weitere Märkte auf dem Papier:** Über/Unter 2,5, beide treffen, Doppelte Chance (als Splitwette bei Tipico) und Asiatisches Handicap – mit Marktquote, Edge und eigener Auswertung, ohne echte Wetten.
 - **Tagesbericht, Teamseite und Verlauf:** Morgenkarte mit Plan, gestriger Bilanz und Warnungen; je Team Tabelle, Elo, Form und Trefferquote unserer Tipps; im Spiel der Verlauf der Einschätzung von Runde zu Runde und der Quoten bis zum Anpfiff.
+- **Frühquoten:** Die App lädt die Spiele der nächsten sieben Tage und liest die Quoten schon unter der Woche – Referenz alle 12 Stunden, Tipico ab 36 Stunden vor Anpfiff. Starke Bewegungen werden markiert, die Auswertung zeigt den besten Zeitpunkt zum Setzen.
 - **Betrieb:** „Wochenende laden“ (Fr–Mo auf einmal), Tipico-Selbsttest je Liga, tägliche Datenbank-Sicherung mit 14 Tagen Aufbewahrung, CLV je Stimme und KI-Laufzeit in der Auswertung.
 - **Weboberfläche** mit Live-Denken der Analysten und **NOT-AUS**.
 - **Logbuch** mit Schattenwetten, Schlussquote und CLV, CSV-Export und Auswertung (Brier-Score, Debatten-, Filter- und Übersteuert-Check).
@@ -250,6 +251,8 @@ Das Ligaprofil steht auch im Datenpaket der Analysten. Die Rangliste der Stimmen
 - **Beide treffen** nur mit Modellschätzung, weil es dort keine freie Marktquote gibt.
 
 Die App setzt keinen dieser Märkte. Die Auswertung rechnet sie auf dem Papier ab (Trefferquote, Brier, 1 € je Tipp mit Edge). Der Historische Check zeigt für Über/Unter in allen Ligen negativen Skill und negative Rendite – Value dort ist selten.
+
+**Frühquoten und bester Zeitpunkt.** Einmal am Tag lädt die App den Spielplan der nächsten sieben Tage (nur laden, keine Analyse). Für noch nicht analysierte Spiele liest sie die Referenzquote alle 12 Stunden und die Tipico-Quote ab 36 Stunden vor Anpfiff alle 12 Stunden – immer nur eine Abfrage mit einer Minute Pause, nie während einer Analyse oder Wette. Bewegt sich die faire Wahrscheinlichkeit eines Ausgangs seit der ersten Quote um mindestens 4 Prozentpunkte, erscheint im Spieltag ein Pfeil (z. B. „1 ▲ 5,2“), im Spieldetail ein Hinweis und im Tagesbericht eine Warnung – meist stecken Ausfälle oder Rotation dahinter. Die Auswertung „Bester Zeitpunkt“ zeigt je Zeitfenster vor Anpfiff (über 72 h bis unter 1 h), welchen CLV die damalige Quote gegen die faire Schlussquote gehabt hätte. Frühquoten fließen nie als aktuelle Quote in eine Analyse ein: Gelingt dort das Lesen nicht, gilt nur eine manuell eingetragene oder höchstens drei Stunden alte Quote. Einstellungen → Frühquoten.
 
 **CLV je Stimme.** Die Auswertung prüft für Claude, Gemini, Statistikmodell, Konsens und Prognose-Tipp, ob ihre Wette die faire Schlussquote geschlagen hätte, und ob sich der Markt bis zum Anpfiff in ihre Richtung bewegte. Das ist der früheste ehrliche Hinweis auf echtes Können.
 

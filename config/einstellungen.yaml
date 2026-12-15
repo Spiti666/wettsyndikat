@@ -73,6 +73,16 @@ zusatzdaten:
   weitere_maerkte: true          # Über/Unter und Asiatisches Handicap (football-data.co.uk fixtures.csv)
   historie_auffrischen: true     # Spielzeiten für Elo und Ligaprofil einmal am Tag auffrischen
 
+# Frühquoten: schon unter der Woche Quoten lesen und Bewegungen erkennen (nur lesen, setzt nichts)
+fruehquoten:
+  aktiv: true
+  tage_voraus: 7                 # so viele Tage vorher Spielplan laden und Referenzquote lesen
+  referenz_intervall_std: 12     # Referenzquote (Oddsportal) alle … Stunden
+  tipico_ab_std: 36              # Tipico erst ab … Stunden vor Anpfiff lesen (schont das Tipico-Konto)
+  tipico_intervall_std: 12       # danach alle … Stunden
+  pause_sek: 60                  # Pause zwischen zwei Abfragen
+  alarm_pp: 4.0                  # Markierung ab dieser Bewegung der fairen Wahrscheinlichkeit (Prozentpunkte)
+
 # Tagesprogramm bis zur manuellen Bestätigung. Erteilt niemals einen Wettauftrag.
 vorbereitung:
   aktiv: true

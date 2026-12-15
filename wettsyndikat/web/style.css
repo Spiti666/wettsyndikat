@@ -519,3 +519,6 @@ b.fS { background:#057056; } b.fU { background:#8a8f98; } b.fN { background:#b52
 .warnliste { margin:10px 0 0; padding:8px 10px 8px 26px; background:var(--gelb-hell); color:var(--gelb); border-radius:10px; }
 .warnliste li { margin:2px 0; }
 @media(max-width:720px) { .bericht { grid-template-columns:1fr; gap:8px; } }
+.pille.bewegung { margin-left:4px; font-size:10.5px; padding:1px 6px; font-weight:700; }
+.pille.bewegung.hoch { background:var(--gruen-hell); color:var(--gruen); }
+.pille.bewegung.runter { background:var(--rot-hell); color:var(--rot); }

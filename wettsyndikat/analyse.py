@@ -149,15 +149,19 @@ class Analyse:
         if tip:
             self.db.speichere_quoten(spiel["id"], "tipico", tip["quoten"], anbieter="Tipico", quelle=tip["quelle"],
                                      anlass=anlass, zeit=tip["zeit"])
-        # Fallback: zuletzt gespeicherte (z. B. manuell eingetragene) Quoten
+        # Fallback: zuletzt gespeicherte Quoten – nur manuell eingetragene oder höchstens drei Stunden alte
+        # (Frühquoten vom Wochenanfang dürfen nie als aktuelle Quote in eine Analyse rutschen)
+        def frisch(row: dict | None) -> bool:
+            return bool(row) and (row["anlass"] == "manuell"
+                                  or (zeit.jetzt() - zeit.parse(row["zeit"])).total_seconds() <= 3 * 3600)
         if not ref:
             r = self.db.letzte_quoten(spiel["id"], "referenz")
-            if r:
+            if frisch(r):
                 ref = {"quoten": {"1": r["q1"], "X": r["qx"], "2": r["q2"]}, "anbieter": r["anbieter"],
                        "quelle": r["quelle"], "zeit": r["zeit"]}
         if not tip:
             t = self.db.letzte_quoten(spiel["id"], "tipico")
-            if t:
+            if frisch(t):
                 tip = {"quoten": {"1": t["q1"], "X": t["qx"], "2": t["q2"]}, "anbieter": "Tipico",
                        "quelle": t["quelle"], "zeit": t["zeit"]}
         return ref, tip

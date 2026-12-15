@@ -28,11 +28,18 @@ from .teams import TeamZuordnung
 from .tipico.ausfuehrung import TipicoAusfuehrung
 from .autopilot import Autopilot
 from .vorbereitung import Vorbereitung
+from .fruehquoten import Fruehquoten
 from .zeitplan import Zeitplan
 
 log = logging.getLogger(__name__)
 
 SEITEN = (*MODELLE, "Tipico", "FotMob")
+
+
+def _std_alt(iso: str | None) -> float:
+    if not iso:
+        return 1e9
+    return (zeit.jetzt() - zeit.parse(iso)).total_seconds() / 3600
 
 
 class AppFehler(Exception):
@@ -58,6 +65,7 @@ class App:
         self.zeitplan = Zeitplan(self)
         self.autopilot = Autopilot(self)
         self.vorbereitung = Vorbereitung(self)
+        self.fruehquoten = Fruehquoten(self)
         self.bruecke = ki.bruecke(self.cfg)
         self.ki_status: dict = {"laeuft": False, "fehler": "noch nicht geprüft", "anbieter": {}}
         self._laufende_wetten: set[int] = set()
@@ -329,6 +337,8 @@ class App:
                 "code": b["code"] if b else None,
                 "grund": b["grund"] if b else ("Analyse noch nicht gestartet" if s["analyse_status"] == "neu" else None),
                 "anzeige": ampel.anzeige(b["ampel"], b["code"], {**d, "grund": b["grund"]}, knapp_ab) if b else None,
+                "bewegung": self.db.zustand(f"bewegung:{s['id']}"),
+                "fruehquoten": self.db.wert("SELECT COUNT(*) FROM quoten WHERE spiel_id=? AND anlass='frueh'", (s["id"],)) or 0,
             })
         return aus
 
@@ -443,7 +453,8 @@ class App:
                 "letzte_pruefung": self.zeitplan.letzte_pruefung.get(spiel_id), "aufstellung": elf,
                 "chats": chats, "pakete": pakete, "quoten": quoten, "wetten": wetten, "protokoll": prot,
                 "laeuft": self.analyse.laeuft(spiel_id), "fortschritt": self._fortschritt(spiel_id, bool(s["kaltstart"])),
-                "regel_texte": ampel.REGEL_TEXT, "verlauf": self.verlauf(spiel_id)}
+                "regel_texte": ampel.REGEL_TEXT, "verlauf": self.verlauf(spiel_id),
+                "bewegung": self.db.zustand(f"bewegung:{spiel_id}")}
 
     def verlauf(self, spiel_id: str) -> dict:
         """Wie sich die Einschätzung von Runde zu Runde und die Quoten bis zum Anpfiff bewegt haben."""
@@ -593,6 +604,14 @@ class App:
             warnungen.append("Chrome ist nicht verbunden")
         warn_prot = self.db.wert("SELECT COUNT(*) FROM protokoll WHERE stufe='warnung' AND zeit >= ?",
                                  (zeit.iso(zeit.jetzt() - timedelta(hours=24)),)) or 0
+        bewegt = []
+        for s in self.db.alle("SELECT * FROM spiele WHERE ergebnis IS NULL AND datum >= ?", (h,)):
+            b_ = self.db.zustand(f"bewegung:{s['id']}")
+            if b_ and _std_alt(b_.get("zeit")) <= 24 and zeit.minuten_bis(s["anpfiff"]) > 0:
+                bewegt.append(f"{s['heim']} – {s['auswaerts']} ({R.AUSGANG_NAME[b_['ausgang']]} {b_['pp']:+.1f} Pp)")
+        if bewegt:
+            warnungen.append("Starke Quotenbewegung seit der ersten Quote: " + "; ".join(bewegt[:4])
+                             + (f" und {len(bewegt) - 4} weitere" if len(bewegt) > 4 else ""))
         selbsttest = self.db.zustand("tipico_selbsttest")
         if selbsttest and any(not x.get("ok") for x in selbsttest.get("ligen", [])):
             warnungen.append("Tipico-Selbsttest: " + ", ".join(x["liga"] for x in selbsttest["ligen"] if not x.get("ok"))

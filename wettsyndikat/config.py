@@ -70,6 +70,8 @@ EDITIERBAR: dict[str, type] = {
     **{f"ki.{m}.{f}": str for m in MODELLE for f in ("modell", "effort")},
     "tipps.modell_gewicht": float,
     "regeln.knapp_ab_edge": float, "modell.elo_anteil": float, "tipps.min_spiele_liga_gewicht": int,
+    "fruehquoten.aktiv": bool, "fruehquoten.tage_voraus": int, "fruehquoten.referenz_intervall_std": float,
+    "fruehquoten.tipico_ab_std": float, "fruehquoten.tipico_intervall_std": float, "fruehquoten.alarm_pp": float,
     "zusatzdaten.belastung": bool, "zusatzdaten.weitere_maerkte": bool, "zusatzdaten.historie_auffrischen": bool,
     "ablauf.quoten_verlauf_intervall_min": float,
 }

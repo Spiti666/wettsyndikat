@@ -278,7 +278,54 @@ def auswertung(db: DB, cfg: Konfig, *, von: str | None = None, bis: str | None =
         "clv_stimmen": clv_stimmen(eintraege),
         "weitere_maerkte": maerkte_auswertung(eintraege, float(cfg.f("regeln.min_edge"))),
         "ki_laufzeit": ki_laufzeit(db, von=von, bis=bis),
+        "zeitpunkt": bester_zeitpunkt(db, eintraege),
     }
+
+
+ZEITFENSTER = ((72, None, "über 72 h"), (48, 72, "48–72 h"), (24, 48, "24–48 h"), (6, 24, "6–24 h"), (1, 6, "1–6 h"), (0, 1, "unter 1 h"))
+
+
+def bester_zeitpunkt(db: DB, eintraege: list[dict]) -> dict:
+    """Wann war die Quote am besten? Je Zeitfenster vor Anpfiff der letzte Quotenstand und sein CLV gegen die
+    faire Schlussquote – für den Prognose-Tipp (sonst den Favoriten des Schlussmarkts). Dazu, wie weit sich der
+    faire Markt von diesem Zeitpunkt bis zum Anpfiff noch bewegte."""
+    fenster = {name: {"name": name, "tipico": [], "referenz": [], "bewegung": []} for _, _, name in ZEITFENSTER}
+    spiele = 0
+    for e in eintraege:
+        schluss = (e.get("schluss") or {}).get("fair")
+        if not schluss:
+            continue
+        tipp = (e.get("prognose") or {}).get("tipp") or max(R.AUSGAENGE, key=lambda a: float(schluss[a]))
+        anpfiff = zeit.parse(e["anpfiff"])
+        spiele += 1
+        zeilen = db.alle("SELECT * FROM quoten WHERE spiel_id=? AND anlass != 'schluss' ORDER BY zeit, id", (e["spiel_id"],))
+        for art in ("tipico", "referenz"):
+            je_fenster: dict[str, dict] = {}
+            for q in zeilen:
+                if q["art"] != art or q["q1"] is None:
+                    continue
+                std = (anpfiff - zeit.parse(q["zeit"])).total_seconds() / 3600
+                name = next((n for lo, hi, n in ZEITFENSTER if std >= lo and (hi is None or std < hi)), None)
+                if name:
+                    je_fenster[name] = q          # der letzte Stand im Fenster
+            for name, q in je_fenster.items():
+                werte = {"1": q["q1"], "X": q["qx"], "2": q["q2"]}
+                fenster[name][art].append(R.clv(float(werte[tipp]), 1 / float(schluss[tipp])))
+                if art == "referenz":
+                    try:
+                        f = R.faire_wahrscheinlichkeiten(werte)
+                        fenster[name]["bewegung"].append(abs(float(schluss[tipp]) - f[tipp]))
+                    except (TypeError, ValueError, ZeroDivisionError):
+                        pass
+    zeilen_aus = []
+    for _, _, name in ZEITFENSTER:
+        f = fenster[name]
+        zeilen_aus.append({"name": name, "tipico_n": len(f["tipico"]), "tipico_clv": R.mittel(f["tipico"]),
+                           "referenz_n": len(f["referenz"]), "referenz_clv": R.mittel(f["referenz"]),
+                           "bewegung": R.mittel(f["bewegung"])})
+    mit = [z for z in zeilen_aus if z["tipico_n"] >= 5]
+    bestes = max(mit, key=lambda z: z["tipico_clv"])["name"] if mit else None
+    return {"spiele": spiele, "fenster": zeilen_aus, "bestes_tipico": bestes}
 
 
 def _stimmen(e: dict) -> dict[str, dict | None]:

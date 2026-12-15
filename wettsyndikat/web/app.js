@@ -69,6 +69,12 @@ function ampelAnzeige(s) {
   if (!z) return ampelHtml(s.ampel, s.code, null);
   return `<span class="ampel ${esc(z.stufe)}" title="${esc(z.titel || s.grund || "")}">${esc(z.text)}</span>`;
 }
+// Starke Quotenbewegung seit der ersten Quote (Frühquoten)
+function bewegungHtml(b) {
+  if (!b) return "";
+  const t = `Quote bewegt: ${TIPP[b.ausgang]} fair ${pct(b.von, 0)} → ${pct(b.nach, 0)} seit ${uhr(b.seit)} – meist gibt es Neuigkeiten (Ausfälle, Rotation)`;
+  return `<span class="pille bewegung ${b.pp > 0 ? "hoch" : "runter"}" title="${esc(t)}">${esc(b.ausgang)} ${b.pp > 0 ? "▲" : "▼"} ${komma(Math.abs(b.pp), 1)}</span>`;
+}
 function statusPille(st) {
   const farbe = { platziert: "gruen", probelauf_ok: "gruen", nicht_platziert: "rot", unklar: "rot", rueckfrage: "gelb",
     laeuft: "gelb", vorbereitung: "gelb", uebermittlung: "gelb", wartet_fenster: "", bestaetigt: "" }[st] ?? "";
@@ -477,7 +483,7 @@ async function renderStart() {
             <div class="anpfiff"><b>${uhr(x.anpfiff, false)}</b>${ligaChip(x.liga)}</div>
             <div class="paar"><b>${esc(x.heim)} <span>–</span> ${esc(x.auswaerts)}</b><small>${esc(prueftext(x))}</small></div>
             ${rundenHtml(x.fortschritt)}
-            ${ampelAnzeige(x)}
+            ${ampelAnzeige(x)}${bewegungHtml(x.bewegung)}
             <span class="weiter" aria-hidden="true">›</span></a>`).join("") : `<p class="leise">Kein Spiel für heute geladen.</p>`}
         </section>
         <div class="karte zeile zwischen"><div><h2>Spieltag laden</h2><span class="klein leise" title="${esc(Object.keys(LIGEN).join(", "))}">${Object.values(LIGEN).map(v => v[0]).join(" · ")} · FotMob</span></div>
@@ -599,7 +605,7 @@ async function renderSpieltag() {
       <td class="prognose" data-label="Konsens 1 / X / 2" data-kurz="">${konsensHtml(s.konsens)}${s.prognose ? `<small class="tippzeile">Tipp ${tippMarke(s.prognose)}</small>` : ""}</td>
       <td class="quoten" data-label="Tipico 1 / X / 2" data-kurz="Tipico">${q ? AUSG.map(a => quote(q[a])).join(" · ") : "–"}<small>${s.tipico?.zeit ? uhr(s.tipico.zeit) : ""}</small></td>
       <td class="edge zahl" data-label="Bester Edge" data-kurz="Edge">${s.bester_edge != null ? `${pct(s.bester_edge)} <span class="leise">(${esc(s.bester_tipp)})</span>` : "–"}</td>
-      <td class="bewertung">${ampelAnzeige(s)}${s.ampel === "gruen" ? `<small>ab ${quote(s.mindestquote)}</small>` : ""}</td>
+      <td class="bewertung">${ampelAnzeige(s)}${bewegungHtml(s.bewegung)}${s.ampel === "gruen" ? `<small>ab ${quote(s.mindestquote)}</small>` : ""}</td>
       <td class="fenster klein" data-label="Wettfenster" data-kurz="">${fensterText(s)}</td>
     </tr>`;
   }).join("");
@@ -730,6 +736,7 @@ async function renderSpiel(id, still) {
     <div class="karte abstand"><div class="zeile zwischen"><div>${ampelHtml(B.ampel, B.code, B.grund)}</div>
       ${B.empfehlung ? `<div class="kennzahl klein">Empfehlung: ${esc(TIPP[B.empfehlung])} (${esc(B.empfehlung)}) · Mindestquote ${quote(B.mindestquote)}</div>` : ""}</div>
       ${B.archiviert ? '<div class="klein leise">Historische Bewertung aus dem ursprünglichen Analyselauf.</div>' : ""}
+      ${r.daten.bewegung ? `<div class="warnbox klein">Starke Quotenbewegung: ${esc(TIPP[r.daten.bewegung.ausgang])} fair ${pct(r.daten.bewegung.von, 0)} → ${pct(r.daten.bewegung.nach, 0)} (seit ${uhr(r.daten.bewegung.seit)}). Meist stecken Nachrichten dahinter – Ausfälle und Aufstellung prüfen${s.analyse_status === "fertig" ? ", ggf. „Quoten neu lesen“" : ""}.</div>` : ""}
       ${s.hinweis && s.analyse_status !== "warte_aufstellung" ? `<div class="klein leise">${esc(s.hinweis)}</div>` : ""}</div>
     ${startelfen(r.daten)}
     ${Object.keys(dk).length ? `<div class="karte abstand"><h2>Live-Denken der Analysten</h2><div class="raster">${MODELLE.filter((m) => dk[m]).map((m) =>
@@ -1346,6 +1353,14 @@ async function renderAuswertung() {
           ${A.ki_laufzeit.ligen.map(z => `<tr><td>${ligaChip(z.name)} <small class="leise">${z.spiele} Spiele</small></td><td class="zahl">${z.laeufe}</td><td class="zahl">${z.dauer_summe ? dauer(z.dauer_summe / 60) + " ges." : "–"}</td><td class="zahl ${z.fehlgeschlagen ? "nok" : ""}">${z.fehlgeschlagen}</td><td class="zahl">${z.limit}</td></tr>`).join("")}</table>`
           : `<div class="klein leise">Noch keine Analyse-Runden im Zeitraum.</div>`}
           <div class="klein leise">Zeigt, welche Ligen viel KI-Zeit kosten und wo Limits greifen.</div></div>
+        <div class="karte"><h2>14 · Bester Zeitpunkt <span class="klein leise">Quote gegen die faire Schlussquote</span></h2>
+          ${A.zeitpunkt.spiele ? `<table class="klein"><thead><tr><th>vor Anpfiff</th><th class="zahl">Tipico CLV</th><th class="zahl">Referenz CLV</th><th class="zahl" title="Wie weit sich der faire Markt ab diesem Zeitpunkt bis zum Anpfiff noch bewegte">Bewegung bis Anpfiff</th></tr></thead>
+          ${A.zeitpunkt.fenster.map(z => `<tr class="${z.name === A.zeitpunkt.bestes_tipico ? "fav" : ""}"><td>${esc(z.name)}</td>
+            <td class="zahl mono ${z.tipico_clv > 0 ? "ok" : z.tipico_clv < 0 ? "nok" : ""}">${z.tipico_n ? (z.tipico_clv > 0 ? "+" : "") + pct(z.tipico_clv, 1) + ` <small class="leise">${z.tipico_n}</small>` : "–"}</td>
+            <td class="zahl mono">${z.referenz_n ? (z.referenz_clv > 0 ? "+" : "") + pct(z.referenz_clv, 1) + ` <small class="leise">${z.referenz_n}</small>` : "–"}</td>
+            <td class="zahl">${z.bewegung != null ? komma(z.bewegung * 100, 1) + " Pp" : "–"}</td></tr>`).join("")}</table>`
+          : `<div class="klein leise">Braucht Spiele mit Quoten zu mehreren Zeitpunkten und gesicherter Schlussquote. Die Frühquoten sammeln das ab jetzt automatisch.</div>`}
+          <div class="klein leise">Je Spiel der Prognose-Tipp. Höherer CLV = bessere Quote als am Ende fair war. ${A.zeitpunkt.bestes_tipico ? `Bisher am besten bei Tipico: <b>${esc(A.zeitpunkt.bestes_tipico)}</b> vorher.` : "Tipico wird erst ab 36 Stunden vorher gelesen."}</div></div>
         ${gv ? `<div class="karte"><h2>Gewichte-Vorschlag</h2><div class="klein">vom ${esc(gv.datum)} · ${gv.spiele} Spiele · Status: ${esc(gv.status)}</div>
           <table class="klein">${MODELLE.map((m) => `<tr><td>${m}</td><td class="zahl">${komma(gv.gewichte[m], 3)}</td></tr>`).join("")}</table>
           <div class="klein leise">Übernehmen in den Einstellungen.</div></div>` : ""}
@@ -1535,6 +1550,14 @@ async function renderEinstellungen() {
         <label class="klein">Websuche bei API</label><input type="checkbox" data-pfad="api_modelle.websuche" data-alt="${W.api_modelle.websuche}" ${W.api_modelle.websuche ? "checked" : ""}></div>
         <p class="klein leise">Der API-Adapter liest den Schlüssel aus <code>ANTHROPIC_API_KEY</code> oder <code>GEMINI_API_KEY</code>.</p></details></div>
       <div class="karte"><h2>Chrome</h2><div class="einst-gruppe"><label>Remote-Debugging-Adresse</label><input data-pfad="chrome.cdp_url" data-alt="${esc(W.chrome.cdp_url)}" value="${esc(W.chrome.cdp_url)}"></div></div>
+      <div class="karte"><h2>Frühquoten</h2>
+        <label class="check"><input type="checkbox" data-pfad="fruehquoten.aktiv" data-alt="${!!W.fruehquoten?.aktiv}" ${W.fruehquoten?.aktiv ? "checked" : ""}> Quoten schon unter der Woche lesen</label>
+        <p class="klein leise">Lädt die Spiele der nächsten Tage (ohne Analyse) und liest die Quoten in Ruhe, eine Abfrage nach der anderen. Starke Bewegungen werden markiert. Gesetzt wird nichts.</p>
+        <div class="einst-gruppe">${[["fruehquoten.tage_voraus", "Tage im Voraus"], ["fruehquoten.referenz_intervall_std", "Referenzquote alle (Stunden)"],
+          ["fruehquoten.tipico_ab_std", "Tipico ab (Stunden vor Anpfiff)"], ["fruehquoten.tipico_intervall_std", "Tipico alle (Stunden)"],
+          ["fruehquoten.alarm_pp", "Markieren ab Bewegung (Prozentpunkte)"]].map(([pfad, name]) => {
+            const v = holeWert(W, pfad);
+            return `<label for="f-${pfad}">${esc(name)}</label><input type="number" step="any" id="f-${pfad}" data-pfad="${pfad}" data-alt="${v}" value="${v}">`; }).join("")}</div></div>
       <div class="karte"><h2>Zusatzdaten</h2>
         ${[["zusatzdaten.belastung", "Belastung lesen (Ruhetage, Spiele in 14 Tagen)", "FotMob-Teamseiten, alle Wettbewerbe"],
            ["zusatzdaten.weitere_maerkte", "Über/Unter und Handicap lesen", "football-data.co.uk, nur Papier"],

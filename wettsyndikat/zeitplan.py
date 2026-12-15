@@ -22,6 +22,7 @@ from . import rechnung as R
 from .analyse import LAUFEND
 from .notaus import NotAusAktiv
 
+from .fruehquoten import bewegung_pruefen
 log = logging.getLogger(__name__)
 
 
@@ -73,6 +74,10 @@ class Zeitplan:
             self.app.taegliche_pflege()
         except Exception:  # noqa: BLE001
             log.exception("Tägliche Pflege fehlgeschlagen")
+        try:
+            self.app.fruehquoten.takt()
+        except Exception:  # noqa: BLE001
+            log.exception("Frühquoten fehlgeschlagen")
         try:
             await self.app.autopilot.takt()
         except (NotAusAktiv, asyncio.CancelledError):
@@ -139,6 +144,7 @@ class Zeitplan:
             self._quoten_gelesen[sid] = jetzt
             await asyncio.wait_for(self.app.analyse.quoten_lesen(s, "verlauf"), 120)
             ampel.bewerte(self.db, self.cfg, sid)
+            bewegung_pruefen(self.db, self.cfg, sid)
 
         # Schlussquote beim Anpfiff
         schluss_min = self.cfg.f("ablauf.schlussquote_minuten_vor_anpfiff")
