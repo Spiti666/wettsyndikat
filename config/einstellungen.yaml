@@ -48,7 +48,7 @@ ablauf:
   schlussquote_minuten_vor_anpfiff: 2  # Schlussquote der Referenz kurz vor Anpfiff sichern
   bestaetigung_timeout_sek: 30   # so lange wartet die App nach dem Klick auf Bestätigung oder Ablehnung
   seiten_pause_sek: 2.5          # Pause nach jedem Seitenwechsel bei Tipico (ruhiges Tempo)
-  quoten_verlauf_intervall_min: 60  # analysierte Spiele der nächsten 24 h stündlich neu lesen (Quotenverlauf, 0 = aus)
+  quoten_verlauf_intervall_min: 60.0 # analysierte Spiele der nächsten 24 h stündlich neu lesen (Quotenverlauf, 0 = aus)
 
 probelauf: true                  # [PROBELAUF] an: alles bis zum ausgefüllten Wettschein, kein Klick auf „Wette platzieren"
 
@@ -70,7 +70,7 @@ vorbereitung:
 # Autopilot: arbeitet ohne Klick, auch wenn niemand am PC sitzt (Spieltag laden, analysieren, setzen).
 # Alle harten Sperren (grenzen.*) und der Probelauf-Schalter gelten unverändert.
 autopilot:
-  aktiv: false                   # einschalten in der Oberfläche (Einstellungen → Autopilot)
+  aktiv: true                    # einschalten in der Oberfläche (Einstellungen → Autopilot)
   modus: alle                    # alle = auf jedes analysierte Spiel den besten Tipp | gruen = nur grüne Ampel
   einsatz: 1.00                  # Einsatz je automatischer Wette (höchstens grenzen.max_einsatz)
   analyse_minuten_vor_anpfiff: 45  # Startzeitpunkt der Analyse im Autopilot
