@@ -14,7 +14,13 @@ from .config import Konfig
 
 _ZWEIT_WORTE = {"ii", "u23", "u21", "u20", "u19", "u18", "u17", "amateure", "amateur", "reserve", "b"}
 _KUERZEL = {"fc", "sv", "vfl", "vfb", "tsg", "sc", "ssv", "spvgg", "fsv", "dsc", "sg", "bv", "ev", "tsv", "ksv",
-            "btsv", "rb", "1", "e", "v", "club", "fk"}
+            "btsv", "rb", "1", "e", "v", "club", "fk",
+            # Vereinskürzel aus England, Spanien und Italien, wie Tipico sie schreibt
+            # (Sunderland AFC, CF Getafe, UD Levante, CA Osasuna, RC Celta de Vigo, AS Roma, SSC Neapel …)
+            "afc", "cf", "ud", "ca", "cd", "sd", "rc", "rcd", "ssc", "as", "us", "ac", "de", "calcio"}
+# Wörter, die beim unscharfen Vergleich allein nicht reichen
+_SCHWACH = {"united", "city", "real", "sporting", "athletic", "atletico", "inter", "borussia", "eintracht",
+            "town", "albion", "hotspur", "wanderers", "rovers", "county", "olympique"}
 
 
 def _falten(s: str) -> str:
@@ -103,6 +109,53 @@ class TeamZuordnung:
         """Beide Teams im Text, Heimteam vor dem Auswärtsteam."""
         ph, pa = self.position(heim, text), self.position(auswaerts, text)
         return ph >= 0 and pa >= 0 and ph < pa
+
+    # -- unscharf (nur mit weiteren Prüfungen verwenden: Anstoßzeit, Datum, Liga, Eindeutigkeit) ----------
+    def _kerne(self, name: str) -> list[set[str]]:
+        """Wortmengen aller bekannten Schreibweisen eines Teams."""
+        ziel = self.verein(name)
+        formen = {normalform(name)}
+        if ziel:
+            formen |= {n for n, v in self._index.items() if v == ziel}
+        return [set(f.split()) for f in formen if f]
+
+    def aehnlich(self, team: str, fremd: str) -> bool:
+        """Unscharfer Namensvergleich: Die Wörter des einen Namens stecken vollständig im anderen
+        (Sunderland ↔ Sunderland AFC, Brighton & Hove Albion ↔ Brighton & Hove), und mindestens ein
+        gemeinsames Wort ist aussagekräftig (nicht nur „United“ oder „City“). Zweitmannschaften nie."""
+        if not team or not fremd or self.ist_zweitmannschaft(team) != self.ist_zweitmannschaft(fremd):
+            return False
+        if self.gleich(team, fremd):
+            return True
+        f = set(normalform(fremd).split())
+        if not f:
+            return False
+        for k in self._kerne(team):
+            gemeinsam = k & f
+            if (k <= f or f <= k) and any(len(w) >= 4 and w not in _SCHWACH for w in gemeinsam):
+                return True
+        return False
+
+    def paarung_unscharf(self, heim: str, auswaerts: str, zeilen: list[str]) -> tuple[str, str] | None:
+        """Sucht in einzelnen Textzeilen (z. B. einer Tipico-Spielzeile) Heim- und Gastteam unscharf.
+        Liefert die gefundenen Schreibweisen (heim, gast), wenn beide eindeutig und in der richtigen
+        Reihenfolge stehen – sonst ``None``."""
+        zeilen = [z.strip() for z in zeilen if z and z.strip()]
+        h = [i for i, z in enumerate(zeilen) if self.aehnlich(heim, z)]
+        g = [i for i, z in enumerate(zeilen) if self.aehnlich(auswaerts, z)]
+        if len(h) != 1 or len(g) != 1 or h[0] >= g[0]:
+            return None
+        return zeilen[h[0]], zeilen[g[0]]
+
+    def lerne(self, team: str, fremdname: str) -> bool:
+        """Merkt sich eine weitere Schreibweise eines Teams (nur für diesen Lauf). True, wenn neu."""
+        n = normalform(fremdname)
+        if not n or n in self._index:
+            return False
+        self._index[n] = self.verein(team) or team
+        if normalform(team) not in self._index:
+            self._index[normalform(team)] = self._index[n]
+        return True
 
 
 @lru_cache(maxsize=4)

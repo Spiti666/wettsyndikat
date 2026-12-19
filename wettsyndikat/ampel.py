@@ -2,6 +2,8 @@
 
 Regeln (Reihenfolge = Reihenfolge der Codes bei „erste verletzte Regel"):
   E  Edge bei der aktuellen Tipico-Quote mindestens MIN_EDGE
+  U  Plausibel: Edge höchstens MAX_EDGE (15 %); ein Unentschieden nur, wenn auch Statistikmodell und
+     Elo es über der fairen Marktwahrscheinlichkeit sehen
   R  Beide Modelle sehen den Ausgang über der fairen Marktwahrscheinlichkeit
   S  Streuung für diesen Ausgang höchstens MAX_STREUUNG
   G  Mindestens ein belegter Grund, als „nein" oder „teilweise" eingepreist
@@ -11,6 +13,12 @@ Regeln (Reihenfolge = Reihenfolge der Codes bei „erste verletzte Regel"):
   A  Analyse vollständig: alle Runden, beide Modelle, offizielle
      Aufstellungen berücksichtigt
   L  Kein Limit erreicht, höchstens eine Wette pro Spiel
+
+Dämpfung: Für Edge und Mindestquote zählt der Konsens nicht roh, sondern zum fairen Markt hin gezogen –
+beim Unentschieden und bei Außenseitern (Tipico-Quote ab AUSSENSEITER_AB) nur zur Hälfte der Abweichung.
+Grund: An den ersten 38 abgerechneten Spielen (Dezember 2026) verschlechterte jede KI-Abweichung vom Markt
+die Vorhersage (Log-Loss), und kleine Abweichungen bei hohen Quoten ergaben übergroße Edges (X bei
+Man City – Hull: 31 %). Der rohe Konsens bleibt für Brier, Prognose und Auswertung erhalten.
 
 Umsetzung von Regel G im Code: Ein Grund zählt, wenn er im Datenblock der
 letzten Runde steht (für den Ausgang, mit positiven Prozentpunkten, Quelle
@@ -32,9 +40,10 @@ from .config import MODELLE, Konfig
 from .db import AKTIVE_STATUS, DB
 from .sperren import limit_status
 
-REGEL_CODES = ("E", "R", "S", "G", "Q", "A", "L")
+REGEL_CODES = ("E", "U", "R", "S", "G", "Q", "A", "L")
 REGEL_TEXT = {
     "E": "Edge bei der aktuellen Tipico-Quote mindestens MIN_EDGE",
+    "U": "Plausibel: Edge höchstens MAX_EDGE; Unentschieden nur mit Statistikmodell und Elo",
     "R": "Alle Analysten über der fairen Marktwahrscheinlichkeit",
     "S": "Streuung höchstens MAX_STREUUNG",
     "G": "Mindestens ein belegter, nicht eingepreister Grund (2 Modelle oder nicht widerlegt)",
@@ -97,6 +106,52 @@ def regel_g(ausgang: str, letzte: Mapping[str, dict], erste: Mapping[str, dict],
     return False, "Gründe nur von einem Modell und erst nach der Kritik-Runde genannt"
 
 
+def daempfen(kons: Mapping[str, float], fair: Mapping[str, float] | None, tipico: Mapping[str, float] | None,
+             cfg: Konfig) -> dict[str, float]:
+    """Konsens für Edge und Mindestquote: beim Unentschieden und bei Außenseitern nur ein Teil der
+    Abweichung vom fairen Markt (Faktor 1 = keine Dämpfung). Wieder auf 100 % normiert."""
+    if not fair:
+        return dict(kons)
+    remis = float(cfg.e("regeln.remis_daempfung", 0.5) if cfg.e("regeln.remis_daempfung") is not None else 0.5)
+    aussen = float(cfg.e("regeln.aussenseiter_daempfung", 0.5) if cfg.e("regeln.aussenseiter_daempfung") is not None else 0.5)
+    ab = float(cfg.e("regeln.aussenseiter_ab", 4.0) or 4.0)
+    p = {}
+    for a in R.AUSGAENGE:
+        k = 1.0
+        if a == "X":
+            k = min(k, remis)
+        if tipico and tipico.get(a) and float(tipico[a]) >= ab:
+            k = min(k, aussen)
+        k = max(0.0, min(1.0, k))
+        p[a] = max(1e-6, float(fair[a]) + k * (float(kons[a]) - float(fair[a])))
+    s = sum(p.values())
+    return {a: v / s for a, v in p.items()}
+
+
+def regel_u(ausgang: str, edge: float, fair: Mapping[str, float], modell: Mapping[str, Any] | None,
+            cfg: Konfig) -> dict:
+    """Regel U (Plausibilität): kein übergroßer Edge; ein Unentschieden braucht Statistikmodell und Elo."""
+    max_edge = float(cfg.e("regeln.max_edge", 0.15) or 0.15)
+    if edge > max_edge + 1e-12:
+        return {"ok": False, "text": f"Edge {R.prozent_text(edge)} über {R.prozent_text(max_edge, 0)} – "
+                                     "vermutlich Fehleinschätzung, kein Value"}
+    if ausgang != "X" or cfg.e("regeln.remis_modell_pflicht") is False:
+        return {"ok": True, "text": f"Edge plausibel (bis {R.prozent_text(max_edge, 0)})"}
+    stimmen = []
+    if modell and isinstance(modell.get("p"), Mapping) and not modell.get("nur_elo"):
+        stimmen.append(("Statistikmodell", float(modell["p"]["X"])))
+    elo = (modell or {}).get("elo")
+    if isinstance(elo, Mapping) and isinstance(elo.get("p"), Mapping):
+        stimmen.append(("Elo", float(elo["p"]["X"])))
+    if not stimmen:
+        return {"ok": False, "text": "Unentschieden ohne Statistikmodell und Elo – nicht bestätigt"}
+    gegen = [n for n, p in stimmen if p <= float(fair["X"])]
+    if gegen:
+        return {"ok": False, "text": "Unentschieden nicht bestätigt von " + ", ".join(gegen)
+                                     + f" (fair {R.prozent_text(float(fair['X']))})"}
+    return {"ok": True, "text": "Unentschieden von " + " und ".join(n for n, _ in stimmen) + " bestätigt"}
+
+
 def runden_schluessel(kaltstart: bool) -> dict[str, tuple[str, ...]]:
     if kaltstart:
         return {"erste": ("1+4",), "kritik": ("2+3",), "final": ("2+3",), "update": ("4",)}
@@ -117,6 +172,7 @@ def bewerte_daten(
     limit_grund: str | None,
     wette_vorhanden: bool,
     r1_mit_aufstellung: bool = False,
+    modell: Mapping[str, Any] | None = None,
 ) -> dict:
     """Reiner Rechenkern der Ampel (ohne Datenbank – gut testbar).
 
@@ -210,12 +266,14 @@ def bewerte_daten(
     out["konsens"] = kons
     out["streuung"] = streu
     fair = out["fair"]
-    out["mindestquoten"] = {a: R.mindestquote(kons[a], min_edge, steuer) for a in R.AUSGAENGE}
+    wett_p = daempfen(kons, fair, tipico, cfg)
+    out["konsens_wette"] = wett_p
+    out["mindestquoten"] = {a: R.mindestquote(wett_p[a], min_edge, steuer) for a in R.AUSGAENGE}
 
     if not tipico:
         return ergebnis("gelb", None, "Tipico-Quote nicht gefunden – bitte prüfen oder manuell eintragen")
 
-    edges = {a: R.edge(kons[a], tipico[a], steuer) for a in R.AUSGAENGE}
+    edges = {a: R.edge(wett_p[a], tipico[a], steuer) for a in R.AUSGAENGE}
     out["edge"] = edges
     bester = max(R.AUSGAENGE, key=lambda a: edges[a])
     out["bester_tipp"] = bester
@@ -251,6 +309,7 @@ def bewerte_daten(
             "ok": edges[a] >= min_edge - 1e-12,
             "text": f"Edge {R.prozent_text(edges[a])} (min. {R.prozent_text(min_edge, 0)})",
         }
+        reg["U"] = regel_u(a, edges[a], fair, modell, cfg)
         ueber = {m: anteile[m][a] > fair[a] for m in MODELLE}
         reg["R"] = {
             "ok": all(ueber.values()),
@@ -317,6 +376,9 @@ def anzeige(ampel: str | None, code: str | None, daten: Mapping[str, Any] | None
     if edge is None:
         return {"stufe": "neutral", "text": "kein Value", "titel": d.get("grund") or ""}
     edge_txt = R.prozent_text(edge)
+    if code == "U":
+        return {"stufe": "neutral", "text": "Edge unplausibel" if "Edge" in (d.get("grund") or "") else "X unbestätigt",
+                "titel": f"Bester Ausgang {tipp}: {d.get('grund') or ''}".strip()}
     if code == "Q":
         return {"stufe": "neutral", "text": "Quote außerhalb",
                 "titel": f"Bester Ausgang {tipp}: {d.get('grund') or ''}".strip()}
@@ -365,6 +427,7 @@ def bewerte(db: DB, cfg: Konfig, spiel_id: str, *, speichern: bool = True) -> di
     ref_row = db.letzte_quoten(spiel_id, "referenz")
     tip_row = db.letzte_quoten(spiel_id, "tipico")
     st = limit_status(db, cfg)
+    tormodell = _tormodell(db, spiel_id)
     ph = ",".join("?" * len(AKTIVE_STATUS))
     wette = db.wert(
         f"SELECT COUNT(*) FROM wetten WHERE spiel_id=? AND probelauf=0 AND status IN ({ph}) AND status != 'bestaetigt' "
@@ -384,6 +447,7 @@ def bewerte(db: DB, cfg: Konfig, spiel_id: str, *, speichern: bool = True) -> di
         limit_grund=st.grund,
         wette_vorhanden=bool(wette),
         r1_mit_aufstellung=bool(spiel.get("r1_mit_aufstellung")),
+        modell=tormodell,
     )
     bew["referenz"] = {"quoten": _quoten(ref_row), "anbieter": ref_row and ref_row["anbieter"],
                        "quelle": ref_row and ref_row["quelle"], "zeit": ref_row and ref_row["zeit"]}
@@ -391,7 +455,7 @@ def bewerte(db: DB, cfg: Konfig, spiel_id: str, *, speichern: bool = True) -> di
                      "zeit": tip_row and tip_row["zeit"]}
     if ref_row:
         bew["marge"] = R.marge(_quoten(ref_row))
-    bew["modell"] = _tormodell(db, spiel_id)
+    bew["modell"] = tormodell
     bew["ausfaelle"] = _ausfaelle(db, spiel_id)
     paket = _paket_json(db, spiel_id)
     bew["weitere_maerkte"] = paket.get("weitere_maerkte")

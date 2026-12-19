@@ -36,9 +36,11 @@ def optionen(db: Any, cfg: Any, liga: str | None = None) -> dict:
         w = je_liga[liga]["gewicht"]
     if w is None:
         w = float(cfg.e("tipps.modell_gewicht", 0.25) or 0.0)
+    anteil = cfg.e("modell.tore_modell_anteil")
     return {"modell_gewicht": float(w),
             "einsatz": (cfg.f("grenzen.standardeinsatz"), cfg.f("grenzen.max_einsatz")),
-            "min_edge": cfg.f("regeln.min_edge")}
+            "min_edge": cfg.f("regeln.min_edge"),
+            "tore_anteil": float(0.1 if anteil is None else anteil)}
 
 
 def _anteile(d: Mapping[str, Any] | None) -> dict[str, float] | None:
@@ -87,19 +89,31 @@ def _gegenargument(bew: Mapping[str, Any]) -> str | None:
 
 
 def maerkte(modell: Mapping[str, Any] | None, min_edge: float = 0.04,
-            weitere: Mapping[str, Any] | None = None) -> list[dict]:
-    """Weitere Märkte aus dem Statistikmodell: faire Quote und „lohnt ab“-Quote (Mindestquote).
+            weitere: Mapping[str, Any] | None = None, fair: Mapping[str, Any] | None = None,
+            tore_anteil: float = 0.1) -> list[dict]:
+    """Weitere Märkte: Über/Unter 2,5, beide treffen, Asiatisches Handicap, wahrscheinlichster Endstand.
 
-    Mit ``weitere`` (football-data: Über/Unter und Asiatisches Handicap) kommen Marktquote, faire
-    Marktwahrscheinlichkeit und Edge hinzu – nur auf dem Papier, gesetzt wird weiterhin nur 1X2."""
+    Grundlage ist die Torerwartung aus den Marktquoten (1X2 fair + Über/Unter von football-data), das
+    Statistikmodell zählt nur mit ``tore_anteil`` (Standard 10 %) – im Historischen Check schlug der Markt
+    das Modell bei Über/Unter in allen fünf Ligen. Ohne Über/Unter-Quote bleibt es beim Modell.
+    Nur auf dem Papier, gesetzt wird weiterhin nur 1X2."""
+    from .modell import torerwartung, verteilung
+    from .daten.referenzmaerkte import fair_ueber
+    ou = (weitere or {}).get("ueber_unter")
+    te = torerwartung((modell or {}).get("tore"), fair, fair_ueber(ou), tore_anteil)
+    if te and te.get("markt"):
+        v = verteilung(te["heim"], te["gast"])
+        modell = {**(modell or {}), **{k: v[k] for k in ("ueber_2_5", "unter_2_5", "beide_treffen", "nicht_beide",
+                                                          "endstaende")},
+                  "tore": {**((modell or {}).get("tore") or {}), "heim": te["heim"], "gast": te["gast"]}}
     if not modell or modell.get("ueber_2_5") is None:
         return []
-    ou = (weitere or {}).get("ueber_unter")
+    basis = (te or {}).get("basis") or "Statistikmodell"
 
     def eintrag(markt: str, p: float, gruppe: str, quote: float | None = None, fair: float | None = None,
                 schluessel: str | None = None) -> dict:
         p = float(p)
-        e = {"markt": markt, "gruppe": gruppe, "schluessel": schluessel, "wahrscheinlichkeit": p,
+        e = {"markt": markt, "gruppe": gruppe, "schluessel": schluessel, "wahrscheinlichkeit": p, "basis": basis,
              "faire_quote": round(1 / p, 2) if p > 0 else None,
              "lohnt_ab": R.mindestquote(p, min_edge) if p > 0 else None}
         if quote:
@@ -129,7 +143,7 @@ def maerkte(modell: Mapping[str, Any] | None, min_edge: float = 0.04,
                         "gruppe": "handicap", "schluessel": f"ah_{seite}", "linie": float(ah["linie"]),
                         "wahrscheinlichkeit": d["gewinn"], "rueckgabe": d["rueckgabe"], "verlust": d["verlust"],
                         "faire_quote": d["faire_quote"], "lohnt_ab": None, "quote": d["quote"],
-                        "quelle": ah.get("anbieter"), "edge": d["erwartungswert"],
+                        "quelle": ah.get("anbieter"), "edge": d["erwartungswert"], "basis": basis,
                         "value": d["erwartungswert"] is not None and d["erwartungswert"] >= min_edge})
     for gruppe in ("tore", "btts", "handicap"):
         if not any(m["gruppe"] == gruppe for m in aus):
@@ -177,7 +191,8 @@ _SPALTE = {"1": "q1", "X": "qx", "2": "q2"}
 
 
 def prognose(bew: Mapping[str, Any] | None, *, modell_gewicht: float = 0.25,
-             einsatz: tuple[float, float] = (1.0, 2.0), min_edge: float = 0.04) -> dict | None:
+             einsatz: tuple[float, float] = (1.0, 2.0), min_edge: float = 0.04,
+             tore_anteil: float = 0.1) -> dict | None:
     """Prognose-Tipp aus einer Bewertung (``ampel.bewerte``). ``None`` ohne Analystenzahlen.
 
     Wahrscheinlichkeit = (1 − w) · Konsens der Analysten + w · Statistikmodell (falls vorhanden).
@@ -262,7 +277,8 @@ def prognose(bew: Mapping[str, Any] | None, *, modell_gewicht: float = 0.25,
         "ausweich": ausweich,
         "gruende": _gruende(bew, tipp),
         "gegenargument": _gegenargument(bew),
-        "maerkte": maerkte(bew.get("modell"), min_edge, bew.get("weitere_maerkte")) + doppelte_chancen(mix, tq, fair, min_edge),
+        "maerkte": maerkte(bew.get("modell"), min_edge, bew.get("weitere_maerkte"), fair, tore_anteil)
+        + doppelte_chancen(mix, tq, fair, min_edge),
         "ausfaelle": bew.get("ausfaelle"),
         "einsatz_vorschlag": min(vorschlag, maximum),
         "einsatz_grund": v_grund,

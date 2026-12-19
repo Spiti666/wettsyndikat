@@ -522,3 +522,8 @@ b.fS { background:#057056; } b.fU { background:#8a8f98; } b.fN { background:#b52
 .pille.bewegung { margin-left:4px; font-size:10.5px; padding:1px 6px; font-weight:700; }
 .pille.bewegung.hoch { background:var(--gruen-hell); color:var(--gruen); }
 .pille.bewegung.runter { background:var(--rot-hell); color:var(--rot); }
+
+/* Nachbetrachtung und Rückblick im Spieldetail */
+.nachbetr { padding: .45rem 0; border-top: 1px solid var(--linie, #e5e5e5); }
+.nachbetr:first-of-type { border-top: 0; }
+.nachbetr .klein { margin-top: .15rem; }

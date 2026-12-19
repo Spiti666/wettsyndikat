@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 import httpx
 
-from . import ampel, auswertung, historie, kombibuch, sicherung, tipps, zeit
+from . import ampel, auswertung, historie, kombibuch, nachbetrachtung, sicherung, tipps, zeit
 from . import rechnung as R
 from .adapter import AdapterFehler, erzeuge_adapter
 from . import ki
@@ -454,7 +454,10 @@ class App:
                 "chats": chats, "pakete": pakete, "quoten": quoten, "wetten": wetten, "protokoll": prot,
                 "laeuft": self.analyse.laeuft(spiel_id), "fortschritt": self._fortschritt(spiel_id, bool(s["kaltstart"])),
                 "regel_texte": ampel.REGEL_TEXT, "verlauf": self.verlauf(spiel_id),
-                "bewegung": self.db.zustand(f"bewegung:{spiel_id}")}
+                "bewegung": self.db.zustand(f"bewegung:{spiel_id}"),
+                "nachbetrachtung": nachbetrachtung.fuer_spiel(self.db, spiel_id),
+                "rueckblick": [n for t in (s["heim"], s["auswaerts"])
+                               for n in nachbetrachtung.fuer_team(self.db, t, s["anpfiff"], 2)]}
 
     def verlauf(self, spiel_id: str) -> dict:
         """Wie sich die Einschätzung von Runde zu Runde und die Quoten bis zum Anpfiff bewegt haben."""
@@ -602,6 +605,9 @@ class App:
                              + (f", davon {m['limit']} wegen Limit" if m["limit"] else ""))
         if not self.chrome.verbunden:
             warnungen.append("Chrome ist nicht verbunden")
+        tl = self.login_status.get("Tipico") or {}
+        if tl.get("ok") is False:
+            warnungen.append(f"Tipico: nicht angemeldet ({tl.get('grund') or 'bitte im Wettsyndikat-Chrome anmelden'})")
         warn_prot = self.db.wert("SELECT COUNT(*) FROM protokoll WHERE stufe='warnung' AND zeit >= ?",
                                  (zeit.iso(zeit.jetzt() - timedelta(hours=24)),)) or 0
         bewegt = []

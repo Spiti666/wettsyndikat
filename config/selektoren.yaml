@@ -110,6 +110,16 @@ tipico:
     "Premier League": {namen: ["Premier League"], land: England}
     "Serie A": {namen: ["Serie A"], land: Italien}
     "LaLiga": {namen: ["LaLiga", "La Liga", "Primera División"], land: Spanien}
+  # Tipico-Suche als Rückfall, wenn die Ligaseite ein Spiel (noch) nicht zeigt. {q} = Suchbegriff.
+  # Am 19.12.2026 geprüft: findet z. B. „CF Getafe – UD Levante“ samt Event-Link.
+  such_url: "https://sports.tipico.de/de/mySearch?searchValue={q}"
+  # Reine Hinweis-Fenster, die die App mit ihrem einzigen Knopf bestätigt. ALLE Muster müssen passen,
+  # keins aus „nie“ – sonst bleibt es ein unbekannter Dialog und die App bricht ab.
+  hinweis_dialoge:
+    - name: "Deine 30-Tage Übersicht"
+      muster: ["re:30-tage[ -]?übersicht", "re:einsätze", "re:gewinn/verlust"]
+      nie: ["re:wette (platzieren|abgeben)", "re:einzahl", "re:limit (ändern|erhöhen)"]
+      knopf: "re:^bestätigen$"
   # Nur diese Bereiche darf die Automatisierung berühren (Abschnitt 7.1).
   erlaubte_hosts: ["sports.tipico.de", "www.tipico.de", "tipico.de"]
   verbotene_url_teile:

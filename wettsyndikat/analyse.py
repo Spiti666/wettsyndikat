@@ -14,7 +14,7 @@ import json
 import logging
 from typing import Any
 
-from . import ampel, datenblock, zeit
+from . import ampel, datenblock, fruehquoten, nachbetrachtung, zeit
 from .adapter import AdapterFehler, erzeuge_adapter
 from .browser.chrome import Chrome, ChromeNichtVerbunden
 from .browser.sicherheit import aktionsaufforderungen
@@ -235,10 +235,20 @@ class Analyse:
             ligaprofil=_ligaprofil(self.cfg, spiel["liga"]),
             elo=_elo_info(self.cfg, self.teams, spiel["liga"], spiel["heim"], spiel["auswaerts"], tabelle),
             belastung=belastung, weitere_maerkte=weitere,
+            quotenverlauf=self._sicher(lambda: fruehquoten.verlauf_text(self.db, spiel["id"])),
+            rueckblick=self._sicher(lambda: nachbetrachtung.rueckblick_text(self.db, spiel)),
         )
         self.db.ausfuehren("INSERT INTO datenpakete(spiel_id, art, text, json, zeit) VALUES(?,?,?,?,?)",
                            (spiel["id"], "paket", text, json.dumps(daten, ensure_ascii=False, default=str), jetzt_utc()))
         return text, daten
+
+    def _sicher(self, f):
+        """Zusatzabschnitt fürs Datenpaket – ein Fehler darf die Analyse nie aufhalten."""
+        try:
+            return f()
+        except Exception as ex:  # noqa: BLE001
+            log.warning("Zusatzabschnitt fürs Datenpaket fehlgeschlagen: %r", ex)
+            return None
 
     async def _belastung(self, spiel: dict, pp: dict | None) -> dict | None:
         """Ruhetage, Spiele der letzten 14 Tage und nächstes Pflichtspiel beider Teams (FotMob-Teamseiten)."""

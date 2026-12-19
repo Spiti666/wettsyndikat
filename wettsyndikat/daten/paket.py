@@ -63,7 +63,7 @@ def belastung_text(b: dict | None) -> str:
     return "; ".join(teile)
 
 
-def maerkte_text(w: dict, modell: dict | None, heim: str) -> list[str]:
+def maerkte_text(w: dict, modell: dict | None, heim: str, fair: dict | None = None) -> list[str]:
     """Über/Unter und Handicap: Marktquote und Modellschätzung (nur Zusatzinformation, 1X2 bleibt der Markt)."""
     z = ["[Weitere Märkte, Referenz] (Quelle: football-data.co.uk – nur Information, gewettet wird 1X2)"]
     ou = w.get("ueber_unter")
@@ -72,6 +72,11 @@ def maerkte_text(w: dict, modell: dict | None, heim: str) -> list[str]:
         z.append(f"- Über/Unter 2,5 ({ou['anbieter']}): Über {_q(ou['ueber'])}, Unter {_q(ou['unter'])}, "
                  f"fair Über {_p(a / (a + b))}" + (f"; Statistikmodell Über {_p(modell['ueber_2_5'])}"
                                                    if modell and modell.get("ueber_2_5") is not None else ""))
+        mt = M.markt_tore(fair, a / (a + b))
+        if mt:
+            z.append(f"- Torerwartung laut Markt (aus 1X2 und Über/Unter, berechnet von der App): {heim} "
+                     f"{_q(mt['heim'])} – Gast {_q(mt['gast'])}, zusammen {_q(mt['gesamt'])} Tore. "
+                     "Im Historischen Check sagt der Markt Tore besser voraus als das Statistikmodell.")
     ah = w.get("handicap")
     if ah:
         linie = f"{ah['linie']:+.2f}".replace(".", ",")
@@ -118,7 +123,8 @@ def _fotmob_kontext(spielseite: dict, spiel: dict, teamnamen: dict[str, str]) ->
 def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabelle: dict | None,
                tabelle_zeit: str | None, spielseite: dict | None, spielseite_zeit: str | None,
                aufstellung: dict | None, ligaprofil: str | None = None, elo: dict | None = None,
-               belastung: dict | None = None, weitere_maerkte: dict | None = None) -> tuple[str, dict]:
+               belastung: dict | None = None, weitere_maerkte: dict | None = None,
+               quotenverlauf: list[str] | None = None, rueckblick: list[str] | None = None) -> tuple[str, dict]:
     """Liefert (Text für die Modelle, strukturierte Daten fürs Logbuch)."""
     heim, gast = spiel["heim"], spiel["auswaerts"]
     hid, gid = str(spiel.get("heim_id") or ""), str(spiel.get("auswaerts_id") or "")
@@ -144,6 +150,9 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
         z.append(f"- Faire Marktwahrscheinlichkeit: {NF}")
     z += quoten_text("Tipico-Quote", tipico)
     z.append("")
+    if quotenverlauf:
+        z += quotenverlauf
+        z.append("")
 
     tq = f"Quelle: fotmob.com, Stand {_uhr(tabelle_zeit)}"
     if tabelle:
@@ -192,10 +201,13 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
             z.append(f"- {name}: {belastung_text(belastung.get(key))}")
         z.append("")
     if weitere_maerkte:
-        z += maerkte_text(weitere_maerkte, tormodell, heim)
+        z += maerkte_text(weitere_maerkte, tormodell, heim, fair)
         z.append("")
     if ligaprofil:
         z.append(ligaprofil)
+        z.append("")
+    if rueckblick:
+        z += rueckblick
         z.append("")
 
     sq = f"Quelle: fotmob.com, Stand {_uhr(spielseite_zeit)}"

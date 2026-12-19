@@ -36,7 +36,8 @@ _JS_MARKT = r"""
 (titel) => {
   document.querySelectorAll('[data-ws-tipp]').forEach(e => e.removeAttribute('data-ws-tipp'));
   const muster = titel.map(t => new RegExp(t, 'i'));
-  const quote = /\d{1,3},\d{2}/;
+  // Tipico zeigt Quoten ab 10 ohne Nachkommastellen („11“, „25“)
+  const quote = /^\d{1,3}(,\d{1,2})?$/;
   const zeilen = b => (b.innerText || '').split('\n').map(x => x.trim()).filter(Boolean);
   const knoepfe = Array.from(document.querySelectorAll('button, [role=button]')).filter(b => {
     const z = zeilen(b);
@@ -109,6 +110,32 @@ def quote_aus_text(text: str) -> float | None:
     return float(funde[-1].replace(",", ".")) if funde else None
 
 
+_KNOPF_QUOTE = re.compile(r"^\d{1,3}(?:,\d{1,2})?$")
+
+
+def quote_aus_knopf(text: str) -> float | None:
+    """Quote aus einem Quoten-Knopf („1\\n2,35“ oder „2\\n11“): die letzte Zeile, auch ohne Nachkommastellen."""
+    zeilen = [z.strip() for z in (text or "").splitlines() if z.strip()]
+    if len(zeilen) < 2 or not _KNOPF_QUOTE.fullmatch(zeilen[-1]):
+        return None
+    q = float(zeilen[-1].replace(",", "."))
+    return q if q > 1.0 else None
+
+
+def fremde_auswahl(teams, spiel: dict, tagesteams, text: str) -> list[str]:
+    """Andere Tagesteams auf dem Wettschein. Gesucht wird nur in Zeilen, in denen keins der eigenen Teams
+    steht – sonst wäre „Espanyol Barcelona“ ein Treffer für das Tagesteam „Barcelona“."""
+    eigene = (spiel["heim"], spiel["auswaerts"])
+    fremde_zeilen = [z for z in (text or "").splitlines()
+                     if z.strip() and not any(teams.kommt_vor(t, z) for t in eigene)]
+    return [t for t in tagesteams if t not in eigene and any(teams.kommt_vor(t, z) for z in fremde_zeilen)]
+
+
+def _event_id(href: str) -> str | None:
+    m = re.search(r"/event/(\d+)", href or "")
+    return m.group(1) if m else None
+
+
 def euro(text: str) -> float:
     return float(text.replace(".", "").replace(",", "."))
 
@@ -134,6 +161,27 @@ class TipicoSeite:
         # weitere Prüfungen direkt vor einem echten Klick (vom Auftrag gesetzt: Wettfenster, Autopilot …);
         # jede wirft VorKlickGestoppt mit Grund
         self.zusatz_pruefungen: list = []
+        self._gelernte_namen_laden()
+
+    # -- gelernte Tipico-Schreibweisen (z. B. „Brighton & Hove“ für Brighton & Hove Albion) ---------------
+    def _gelernte_namen_laden(self) -> None:
+        try:
+            gelernt = self.db.zustand("tipico_namen", {}) or {}
+        except Exception:  # noqa: BLE001 – nur eine Hilfe
+            return
+        for team, namen in gelernt.items():
+            for n in namen or []:
+                self.teams.lerne(team, n)
+
+    def _namen_merken(self, team: str, name: str) -> None:
+        if self.teams.gleich(team, name) or not self.teams.lerne(team, name):
+            return                     # schon bekannt – oder als anderes Team bekannt: nichts lernen
+        gelernt = self.db.zustand("tipico_namen", {}) or {}
+        liste = gelernt.setdefault(team, [])
+        if name not in liste:
+            liste.append(name)
+            self.db.setze_zustand("tipico_namen", gelernt)
+            self.log(f"Tipico-Schreibweise gelernt: „{name}“ = {team}")
 
     def vor_echter_aktion(self, was: str) -> None:
         """Unmittelbar vor jedem Klick, der eine echte Wette auslösen kann: NOT-AUS und den
@@ -159,7 +207,9 @@ class TipicoSeite:
         erlaubt = self.sel.get("erlaubte_hosts", [])
         if not any(host == h or host.endswith("." + h) for h in erlaubt):
             raise SeitenProblem("verboten", f"Unerwartete Adresse außerhalb von tipico.de: {host}")
-        pfad = (urlparse(url).path + "?" + (urlparse(url).query or "")).lower()
+        # Der Suchbegriff selbst zählt nicht („Liverpool“ enthält „live“)
+        abfrage = re.sub(r"(?i)(^|&)searchValue=[^&]*", "", urlparse(url).query or "")
+        pfad = (urlparse(url).path + "?" + abfrage).lower()
         for teil in self.sel.get("verbotene_url_teile", []):
             if teil.lower() in pfad:
                 raise SeitenProblem("verboten", f"Bereich „{teil}“ darf die App nicht berühren ({url})")
@@ -170,13 +220,42 @@ class TipicoSeite:
         self.pruefe_adresse()
         text = await finder.seitentext(self.page)
         await pruefe_seite(self.page, self.cfg, passwort_ist_login=True, anweisungen_pruefen=True, text=text)
-        dialoge = await finder.alle_sichtbaren(self.page, [{"rolle": "alertdialog"}, {"rolle": "dialog"}])
-        for d in dialoge:
-            dt = await finder.text_von(d)
-            if finder.treffer(dt, ["re:wettschein", "re:cookie", "re:datenschutz", *erlaubte_dialoge]):
-                continue
-            raise SeitenProblem("dialog", f"Unbekannter Dialog: „{dt[:120]}“")
+        for _ in range(3):
+            dialoge = await finder.alle_sichtbaren(self.page, [{"rolle": "alertdialog"}, {"rolle": "dialog"}])
+            bestaetigt = False
+            for d in dialoge:
+                dt = await finder.text_von(d)
+                if finder.treffer(dt, ["re:wettschein", "re:cookie", "re:datenschutz", *erlaubte_dialoge]):
+                    continue
+                if await self._hinweis_bestaetigen(d, dt):
+                    bestaetigt = True
+                    break
+                raise SeitenProblem("dialog", f"Unbekannter Dialog: „{dt[:120]}“")
+            if not bestaetigt:
+                return text
+            text = await finder.seitentext(self.page)
         return text
+
+    async def _hinweis_bestaetigen(self, dialog, text: str) -> bool:
+        """Bekannte reine Hinweis-Fenster (z. B. Tipicos „Deine 30-Tage Übersicht“ zum Spielerschutz) mit
+        ihrem einzigen Knopf bestätigen. Nur wenn ALLE Muster des Eintrags passen und der Knopf genau so
+        heißt – sonst bleibt es ein unbekannter Dialog (Abbruch)."""
+        for h in self.sel.get("hinweis_dialoge") or []:
+            muster = h.get("muster") or []
+            if not muster or not all(finder.treffer(text, [m]) for m in muster):
+                continue
+            if finder.treffer(text, h.get("nie") or []):
+                continue
+            knopf = await finder.finde(dialog, [{"rolle": "button", "name": h.get("knopf")}], timeout=2)
+            if knopf is None:
+                return False
+            self.notaus.pruefen()
+            name = h.get("name") or text.strip().splitlines()[0][:60]
+            await knopf.click(timeout=5000)
+            self.log(f"Hinweis „{name}“ bestätigt (kein Einfluss auf Wetten)")
+            await asyncio.sleep(1.5)
+            return True
+        return False
 
     async def gehe_zu(self, url: str) -> str:
         self.notaus.pruefen()
@@ -243,7 +322,53 @@ class TipicoSeite:
             return [str(n) for n in info.get("namen") or [liga]], str(info.get("land") or "")
         return (["2. Bundesliga"] if liga.startswith("2") else ["Bundesliga"]), "Deutschland"
 
+    def _unscharfe_ziele(self, links: list[dict], spiel: dict) -> list[str]:
+        """Event-Links, deren Spielzeile beide Teams unscharf (Sunderland AFC, Brighton & Hove …) UND die
+        Anstoßzeit enthält. Mehrere Links desselben Events zählen als einer."""
+        anpfiff = zeit.lokal(zeit.parse(spiel["anpfiff"])).strftime("%H:%M")
+        ziele: dict[str, str] = {}
+        for l in links:
+            eid = _event_id(l["href"])
+            if not eid or "tipico" not in (urlparse(l["href"]).hostname or ""):
+                continue
+            zeilen = [z.strip() for z in l["text"].split("\n") if z.strip()]
+            if anpfiff not in zeilen:
+                continue
+            if self.teams.paarung_unscharf(spiel["heim"], spiel["auswaerts"], zeilen):
+                ziele.setdefault(eid, l["href"].split("#")[0])
+        return list(ziele.values())
+
+    async def _suche(self, spiel: dict) -> list[str]:
+        """Rückfall: Tipico-Suche (Adresse ``such_url``) nach dem Heimteam – findet auch Spiele, die die
+        Ligaseite (noch) nicht zeigt."""
+        vorlage = self.sel.get("such_url")
+        if not vorlage:
+            return []
+        from urllib.parse import quote as url_quote
+
+        from ..teams import _SCHWACH, normalform
+        woerter = [w for w in normalform(spiel["heim"]).split() if w not in _SCHWACH] or normalform(spiel["heim"]).split()
+        if not woerter:
+            return []
+        begriff = max(woerter, key=len)
+        await self.gehe_zu(vorlage.replace("{q}", url_quote(begriff)))
+        heim, gast = spiel["heim"], spiel["auswaerts"]
+        for _ in range(6):
+            links = await self.page.evaluate(_JS_LINKS)
+            streng = {_event_id(l["href"]): l["href"].split("#")[0] for l in links
+                      if _event_id(l["href"]) and self.teams.paarung_im_text(heim, gast, l["text"])}
+            if streng:
+                return list(streng.values())
+            unscharf = self._unscharfe_ziele(links, spiel)
+            if unscharf:
+                return unscharf
+            await asyncio.sleep(1.0)
+        return []
+
     async def finde_spiel(self, spiel: dict, *, tagesteams: list[str] = ()) -> None:
+        """Spiel bei Tipico finden: 1. Ligaseite (exakte Namen), 2. Ligaseite unscharf mit Anstoßzeit,
+        3. Teamseite des Heimvereins, 4. Tipico-Suche. Ab Stufe 2 muss der Wettbewerb im Spielkopf stehen;
+        Teams, Datum, Anstoßzeit und Liga prüft ``pruefe_spielseite`` immer."""
         liga_url = self.sel.get("liga_urls", {}).get(spiel["liga"])
         if not liga_url:
             raise Abbruch(f"Keine Tipico-Adresse für {spiel['liga']} konfiguriert")
@@ -260,31 +385,48 @@ class TipicoSeite:
         else:
             passend = []
         ziele = sorted({l["href"].split("#")[0] for l in passend})
-        ueber_team = not ziele
-        if ueber_team:
-            ziele = await self._team_event(links, heim, gast)
+        weg = "liga"
         if not ziele:
-            raise Abbruch(f"Spiel {heim} – {gast} bei Tipico nicht gefunden")
+            ziele, weg = self._unscharfe_ziele(links, spiel), "unscharf"
+        if not ziele:
+            ziele, weg = await self._team_event(links, heim, gast), "team"
+        if not ziele:
+            ziele, weg = await self._suche(spiel), "suche"
+        if not ziele:
+            raise Abbruch(f"Spiel {heim} – {gast} bei Tipico nicht gefunden (Ligaseite, Teamseite und Suche)")
         if len(ziele) > 1:
             # z. B. Spiel-Link und Statistik-Link: nur eindeutige Event-Links zulassen
             ereignis = [z for z in ziele if re.search(r"/(event|spiel|match)", z)]
             ziele = ereignis or ziele
+            if len({_event_id(z) for z in ziele}) == 1:
+                ziele = ziele[:1]
         if len(ziele) != 1:
             raise Abbruch(f"Spiel bei Tipico nicht eindeutig ({len(ziele)} Treffer) – im Zweifel abgebrochen")
         await self.gehe_zu(ziele[0])
         kopf = await self.page.evaluate("() => (document.querySelector('main') || document.body).innerText")
-        if ueber_team:
+        if weg != "liga":
             namen, land = self._liga_namen(spiel["liga"])
             if kopf.strip().split("\n", 1)[0].strip() not in {f"{n}, {land}" for n in namen}:
-                raise Abbruch("Wettbewerb im Spielkopf der Teamseite nicht eindeutig")
-        self.pruefe_spielseite(spiel, kopf, tagesteams=tagesteams)
-        self.log(f"Spiel gefunden und geprüft: {heim} – {gast}")
+                raise Abbruch("Wettbewerb im Spielkopf nicht eindeutig – abgebrochen")
+        gefunden = self.pruefe_spielseite(spiel, kopf, tagesteams=tagesteams, unscharf=weg != "liga")
+        if gefunden:
+            self._namen_merken(heim, gefunden[0])
+            self._namen_merken(gast, gefunden[1])
+        wege = {"liga": "", "unscharf": " (Namen unscharf, Anstoßzeit geprüft)", "team": " (über die Teamseite)",
+                "suche": " (über die Tipico-Suche)"}
+        self.log(f"Spiel gefunden und geprüft: {heim} – {gast}{wege[weg]}")
 
-    def pruefe_spielseite(self, spiel: dict, text: str, *, tagesteams: list[str] = ()) -> None:
+    def pruefe_spielseite(self, spiel: dict, text: str, *, tagesteams: list[str] = (),
+                          unscharf: bool = False) -> tuple[str, str] | None:
+        """Prüft Teams, Anstoßzeit, Datum und Liga. Mit ``unscharf`` dürfen die Teamnamen abweichen
+        (Sunderland AFC); dann kommen die Tipico-Schreibweisen zurück."""
         heim, gast = spiel["heim"], spiel["auswaerts"]
         kopf = text[:1500]
+        gefunden = None
         if not self.teams.paarung_im_text(heim, gast, kopf):
-            raise Abbruch("Teams auf der Spielseite nicht eindeutig (Heim/Auswärts) – abgebrochen")
+            gefunden = self.teams.paarung_unscharf(heim, gast, kopf.split("\n")[:12]) if unscharf else None
+            if not gefunden:
+                raise Abbruch("Teams auf der Spielseite nicht eindeutig (Heim/Auswärts) – abgebrochen")
         anpfiff = zeit.lokal(zeit.parse(spiel["anpfiff"]))
         if anpfiff.strftime("%H:%M") not in kopf:
             raise Abbruch(f"Anstoßzeit {anpfiff:%H:%M} auf der Tipico-Seite nicht gefunden – abgebrochen")
@@ -301,6 +443,7 @@ class TipicoSeite:
         namen, _ = self._liga_namen(spiel["liga"])
         if not any(n.lower() in text.lower() for n in namen):
             raise Abbruch(f"Liga „{spiel['liga']}“ auf der Tipico-Seite nicht gefunden – abgebrochen")
+        return gefunden
 
     # -- Markt (Schritt 4) -------------------------------------------------------
     async def lese_markt(self) -> dict[str, float]:
@@ -318,7 +461,7 @@ class TipicoSeite:
             raise Abbruch(f"3-Weg-Markt nicht eindeutig ({', '.join(info['titel'])}) – abgebrochen")
         quoten = {}
         for tipp, text in zip(("1", "X", "2"), info["knoepfe"]):
-            q = quote_aus_text(text)
+            q = quote_aus_knopf(text)
             if q is None:
                 raise Abbruch("Quote im 3-Weg-Markt nicht lesbar")
             beschriftung = text.split("\n")[0].strip().upper()
@@ -495,7 +638,7 @@ class TipicoSeite:
             raise Abbruch("Wettschein nicht gefunden")
         if not (self.teams.kommt_vor(spiel["heim"], text) and self.teams.kommt_vor(spiel["auswaerts"], text)):
             raise Abbruch("Spiel auf dem Wettschein stimmt nicht mit der Auswahl überein")
-        andere = [t for t in tagesteams if t not in (spiel["heim"], spiel["auswaerts"]) and self.teams.kommt_vor(t, text)]
+        andere = fremde_auswahl(self.teams, spiel, tagesteams, text)
         if andere:
             raise Abbruch(f"Weitere Auswahl auf dem Wettschein ({andere[0]}) – nur eine Einzelwette erlaubt")
         n = await self.anzahl_auswahlen()
@@ -566,7 +709,8 @@ class TipicoSeite:
             try:
                 knopf_tipp = self.page.locator(f"[data-ws-tipp='{tipp}']").first
                 if await knopf_tipp.count():
-                    q = quote_aus_text(await knopf_tipp.inner_text(timeout=3000))
+                    t = await knopf_tipp.inner_text(timeout=3000)
+                    q = quote_aus_knopf(t) or quote_aus_text(t)
                     if q is not None and abs(q - alte_quote) > 1e-9:
                         neue_quote = q
             except Exception:  # noqa: BLE001

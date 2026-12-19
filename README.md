@@ -9,9 +9,9 @@
 ### Funktionen auf einen Blick
 
 - **Zwei Analysten über lokale Logins.** Claude Opus arbeitet mit `medium`, Gemini 4 Neon mit `high`. Die lokale Brücke verwendet das Claude Agent SDK und die Antigravity-CLI. Sie prüft beide Antworten gegen ein JSON-Schema.
-- **Vier Runden je Spiel.** Auf Analyse, Kritik und Revision folgt das Update mit beiden offiziellen Startelfen. Beginnt eine neue Analyse mit weniger als 90 Minuten Vorlauf, greift der Kaltstart.
+- **Vier Runden je Spiel.** Auf Analyse, Kritik und Revision folgt das Update mit beiden offiziellen Startelfen. Der Autopilot startet 2,5 Stunden vor Anpfiff, so entfällt der Kaltstart; er greift nur noch, wenn eine Analyse mit weniger als 90 Minuten Vorlauf beginnt.
 - **Daten mit Quelle und Uhrzeit.** FotMob liefert unter anderem Spielplan, Form, xG, Ausfälle und offizielle Startelfen. Kicker liefert die voraussichtlichen Startelfen und kann offizielle Startelfen bestätigen, wenn FotMob noch wartet. Oddsportal und Tipico liefern Referenz- und Wettquoten.
-- **Konsens, Edge, Mindestquote und Ampel** mit den Regeln E/R/S/G/Q/A/L, vollständig im Code berechnet.
+- **Konsens, Edge, Mindestquote und Ampel** mit den Regeln E/U/R/S/G/Q/A/L, vollständig im Code berechnet. Beim Unentschieden und bei Außenseitern zählt nur die halbe KI-Abweichung vom Markt; Regel U stoppt unplausible Edges über 15 % und Unentschieden ohne Bestätigung durch Statistikmodell und Elo.
 - **Tipp für jedes Spiel und Kombi-Vorschläge.** Neben der strengen Value-Ampel zeigt „Tipps & Kombis“ für jede analysierte Partie den wahrscheinlichsten Ausgang nach Statistik, Form und Aufstellung, dazu Sicherheits-, Value- und mutige Kombis mit Gesamtquote, Trefferchance und Systemvariante. Ein quotenfreies Statistikmodell (Poisson aus Tabelle und xG) ist die dritte Stimme neben Claude und Gemini. Jede Kombi wird als Papier-Kombi mitgeschrieben und abgerechnet, die Auswertung misst die Trefferquote je Stufe.
 - **Tipico-Ausführung in 10 Schritten** mit harten Sperren im Code: Limits, eine Wette pro Spiel, Mindestquote, Abbruch bei Captcha, Login oder unbekanntem Dialog. **Probelauf** beim ersten Start an.
 - **Aufstellungsprüfung im Hintergrund.** Der Zeitplan arbeitet auch bei geschlossener Weboberfläche und ausgeschaltetem Wett-Autopilot.
@@ -23,10 +23,12 @@
 - **Elo und Belastung im Statistikmodell:** Elo-Stärke über mehrere Spielzeiten (im Rückblick in allen fünf Ligen besser als das Tormodell allein), dazu Ruhetage und Spiele aller Wettbewerbe der letzten 14 Tage.
 - **Weitere Märkte auf dem Papier:** Über/Unter 2,5, beide treffen, Doppelte Chance (als Splitwette bei Tipico) und Asiatisches Handicap – mit Marktquote, Edge und eigener Auswertung, ohne echte Wetten.
 - **Tagesbericht, Teamseite und Verlauf:** Morgenkarte mit Plan, gestriger Bilanz und Warnungen; je Team Tabelle, Elo, Form und Trefferquote unserer Tipps; im Spiel der Verlauf der Einschätzung von Runde zu Runde und der Quoten bis zum Anpfiff.
-- **Frühquoten:** Die App lädt die Spiele der nächsten sieben Tage und liest die Quoten schon unter der Woche – Referenz alle 12 Stunden, Tipico ab 36 Stunden vor Anpfiff. Starke Bewegungen werden markiert, die Auswertung zeigt den besten Zeitpunkt zum Setzen.
+- **Frühquoten:** Die App lädt die Spiele der nächsten sieben Tage und liest die Quoten schon unter der Woche – Referenz alle 12 Stunden, Tipico ab 36 Stunden vor Anpfiff. Starke Bewegungen werden markiert, die Analysten bekommen den Verlauf ins Datenpaket, die Auswertung zeigt den besten Zeitpunkt zum Setzen.
+- **Nachbetrachtung:** Nach dem Abpfiff hält die App ohne KI fest, welche Begründungen aufgingen und wer näher am Ergebnis lag als der Markt. Vor dem nächsten Spiel eines Teams steht das als Rückblick im Datenpaket.
+- **Tipico robust:** Anmeldung 10 Minuten vor dem Setzen prüfen (abgelaufene Sitzung wird über „Anmelden“ wiederaufgenommen, nie mit Passwort), Hinweis „Deine 30-Tage Übersicht“ selbst bestätigen, Spielsuche über Ligaseite, unscharfe Namen mit Anstoßzeit, Teamseite und Tipico-Suche, Quoten ab 10 ohne Nachkommastellen.
 - **Betrieb:** „Wochenende laden“ (Fr–Mo auf einmal), Tipico-Selbsttest je Liga, tägliche Datenbank-Sicherung mit 14 Tagen Aufbewahrung, CLV je Stimme und KI-Laufzeit in der Auswertung.
 - **Weboberfläche** mit Live-Denken der Analysten und **NOT-AUS**.
-- **Logbuch** mit Schattenwetten, Schlussquote und CLV, CSV-Export und Auswertung (Brier-Score, Debatten-, Filter- und Übersteuert-Check).
+- **Logbuch** mit Schattenwetten, Schlussquote und CLV, CSV-Export und Auswertung (Brier-Score, Debatten-, Filter- und Übersteuert-Check, Probelauf-Tipps auch ohne Wettschein, Ampel-Prüfung je Regel und Veto).
 
 ### Schnellstart
 
@@ -161,7 +163,7 @@ Die Startdatei verwendet `wettsyndikat.betrieb`. Endet der Server unerwartet mit
 | 2. Datenpaket | App | Pro Spiel Tabelle, Form, xG/xGA, Heim-/Auswärtsbilanz, Ausfälle, Aufstellungen und Quoten mit Quelle und Uhrzeit. Für die Prognose braucht die App zwei vollständige Startelfen in der Kicker-Vorschau. |
 | 3. Runde 1 – Analyse | App | Beide Modelle erstellen unabhängig ihre Erstanalyse. |
 | 4. Runde 2 und 3 – Debatte | App | Beide Modelle prüfen gegenseitig ihre Analyse. Ein Modell übernimmt in Runde 2 die Rolle des Advocatus Diaboli. In Runde 3 revidieren beide ihre Einschätzung anhand der Kritik. |
-| 5. Runde 4 – Aufstellungen | App | Ab 45 Minuten vor Anpfiff prüft die App alle 3 Minuten die offiziellen Startelfen. Meldet FotMob noch keine, prüft sie Kicker. Erst zwei bestätigte Startelfen geben das Aufstellungsupdate und die Quotenaktualisierung frei. |
+| 5. Runde 4 – Aufstellungen | App | Ab 75 Minuten vor Anpfiff prüft die App alle 3 Minuten die offiziellen Startelfen. Meldet FotMob noch keine, prüft sie Kicker. Erst zwei bestätigte Startelfen geben das Aufstellungsupdate und die Quotenaktualisierung frei. |
 | 6. Konsens und Ampel | App | Konsens, Edge, Streuung und Ampel rechnet die App selbst im Code, nicht eine KI. |
 | 7. Auswahl | **Sie** | Prüfen Sie lokale Entwürfe auf dem Wettzettel oder legen Sie selbst ein Spiel darauf. |
 | 8. Ausführung | App, nach Ihrer Bestätigung | Die App setzt jede bestätigte Wette bei Tipico und zeigt live, was passiert. |
@@ -178,7 +180,7 @@ Die Startdatei verwendet `wettsyndikat.betrieb`. Endet der Server unerwartet mit
 7. **„Weiter zur Bestätigung“**: Der Dialog fasst alles zusammen. Erst wenn Sie den Haken „Ich bestätige diese Wetten“ setzen, wird „Jetzt bei Tipico setzen“ aktiv.
 8. **Ausführung**: Hier sehen Sie pro Wette den Status, Screenshots vom Wettschein vor dem Klick und von der Bestätigung danach, die Wett-ID, die tatsächliche Quote und die Uhrzeit.
 
-**Kaltstart.** Beginnt eine neue Analyse mit weniger als 90 Minuten Vorlauf, legt die App Runde 1+4 und 2+3 zusammen. Der Mindest-Edge steigt auf 6 %. Fehlen die offiziellen Startelfen im ersten Datenpaket, folgt das Aufstellungsupdate gesondert. An der Frist zeigt eine offene Analyse Rot A mit „Analyse unvollständig“.
+**Kaltstart.** Der Autopilot startet 150 Minuten vor Anpfiff und vermeidet ihn damit. Beginnt eine neue Analyse trotzdem mit weniger als 90 Minuten Vorlauf (z. B. nach einem Neustart), legt die App Runde 1+4 und 2+3 zusammen. Der Mindest-Edge steigt auf 6 %. Fehlen die offiziellen Startelfen im ersten Datenpaket, folgt das Aufstellungsupdate gesondert. An der Frist zeigt eine offene Analyse Rot A mit „Analyse unvollständig“.
 
 ---
 
@@ -210,6 +212,7 @@ Der rote **NOT-AUS**-Knopf oben rechts ist auf jedem Bildschirm sichtbar.
 | Code | Regel (Standardwert) |
 |---|---|
 | **E** | Edge bei der aktuellen Tipico-Quote mindestens 4 % (Kaltstart: 6 %) |
+| **U** | Plausibel: Edge höchstens 15 %; ein Unentschieden nur, wenn auch Statistikmodell und Elo es über der fairen Marktwahrscheinlichkeit sehen |
 | **R** | Beide Modelle sehen den Ausgang über der fairen Marktwahrscheinlichkeit |
 | **S** | Die Einschätzungen der beiden Modelle liegen höchstens 8 Prozentpunkte auseinander |
 | **G** | Mindestens ein belegter Grund, als „nein“ oder „teilweise“ eingepreist markiert, von mindestens zwei Modellen genannt oder in Runde 2 nicht widerlegt |
@@ -218,6 +221,8 @@ Der rote **NOT-AUS**-Knopf oben rechts ist auf jedem Bildschirm sichtbar.
 | **L** | Kein Limit erreicht, höchstens eine Wette pro Spiel |
 
 Die App empfiehlt höchstens einen Ausgang pro Spiel, nämlich den mit dem größten Edge unter den grünen.
+
+**Dämpfung beim Unentschieden und bei Außenseitern (seit 19. Dezember).** Für Edge und Mindestquote zählt beim Unentschieden und bei Tipico-Quoten ab 4,00 nur die halbe Abweichung der Analysten vom fairen Markt (`regeln.remis_daempfung`, `regeln.aussenseiter_daempfung`, `regeln.aussenseiter_ab`). Grund: An den ersten 38 abgerechneten Spielen verschlechterte jede KI-Abweichung vom Markt die Vorhersage; bei hohen Quoten wurden aus wenigen Prozentpunkten übergroße Edges (X bei Man City – Hull: 31 %), und 8 Unentschieden-Tipps trafen nur einmal. Der rohe Konsens bleibt für Brier, Prognose-Tipp und Auswertung erhalten. Regel U (`regeln.max_edge`, `regeln.remis_modell_pflicht`) verhindert Grün bei unplausiblen Edges und bei Unentschieden ohne Bestätigung.
 
 **Prognose-Tipps und Kombis.** Die Ampel bleibt der strenge Value-Filter. Unabhängig davon bekommt jedes analysierte Spiel einen Prognose-Tipp: den Ausgang mit der höchsten Konsens-Wahrscheinlichkeit (Stufe „stark“ ab 60 %, „solide“ ab 48 %, sonst „offen“). Die Analysten dürfen dafür bis zu 15 Prozentpunkte vom fairen Markt abweichen (höchstens 6 je Grund) und sollen Statistik, Form, Aufstellung, direkte Duelle und Belastung eigenständig bewerten. Kombis: Gesamtquote = Produkt der Tipico-Quoten, Trefferchance = Produkt der Einzelwahrscheinlichkeiten (Spiele als unabhängig angenommen), Erwartungswert = Trefferchance × Gesamtquote − 1. Die App setzt Kombis **nicht** selbst, weil die Ausführung bewusst auf geprüfte Einzelwetten beschränkt ist. Bitte stellen Sie Kombis bei Tipico selbst zusammen.
 
@@ -248,11 +253,17 @@ Das Ligaprofil steht auch im Datenpaket der Analysten. Die Rangliste der Stimmen
 **Weitere Märkte (nur Papier).** Jede Tippkarte und jedes Spieldetail zeigen:
 - **Doppelte Chance** 1X, 12, X2 als Splitwette: Der Einsatz wird so auf zwei 1X2-Tipps bei Tipico verteilt, dass beide gleich zahlen. Diese Quote ist bei Tipico wirklich erreichbar.
 - **Über/Unter 2,5** und **Asiatisches Handicap** mit Marktquote aus `fixtures.csv` von football-data.co.uk (erscheint meist ein bis drei Tage vor dem Spiel) und der Modellschätzung samt Edge.
-- **Beide treffen** nur mit Modellschätzung, weil es dort keine freie Marktquote gibt.
+- **Beide treffen** ohne eigene Marktquote, aber aus der Torerwartung berechnet.
+
+**Torerwartung aus Marktquoten.** Über/Unter, beide treffen, Handicap und Endstand rechnet die App aus erwarteten Toren, die zu den Marktquoten passen: Gesamttore aus Über/Unter 2,5, Verteilung auf die Teams aus der fairen 1X2-Wahrscheinlichkeit (Dixon-Coles). Das Statistikmodell zählt nur zu 10 % (`modell.tore_modell_anteil`). Im Historischen Check (drei Spielzeiten, fünf Ligen) sagte der Markt Über/Unter in jeder Liga besser voraus als das Modell; 10 % Modell waren praktisch gleich gut. Die Analysten bekommen die Torerwartung laut Markt im Datenpaket. Ohne Über/Unter-Quote bleibt es beim Modell.
 
 Die App setzt keinen dieser Märkte. Die Auswertung rechnet sie auf dem Papier ab (Trefferquote, Brier, 1 € je Tipp mit Edge). Der Historische Check zeigt für Über/Unter in allen Ligen negativen Skill und negative Rendite – Value dort ist selten.
 
-**Frühquoten und bester Zeitpunkt.** Einmal am Tag lädt die App den Spielplan der nächsten sieben Tage (nur laden, keine Analyse). Für noch nicht analysierte Spiele liest sie die Referenzquote alle 12 Stunden und die Tipico-Quote ab 36 Stunden vor Anpfiff alle 12 Stunden – immer nur eine Abfrage mit einer Minute Pause, nie während einer Analyse oder Wette. Die Tabs dafür öffnen im Hintergrund und kommen nicht nach vorn (`fruehquoten.hintergrund`). Bewegt sich die faire Wahrscheinlichkeit eines Ausgangs seit der ersten Quote um mindestens 4 Prozentpunkte, erscheint im Spieltag ein Pfeil (z. B. „1 ▲ 5,2“), im Spieldetail ein Hinweis und im Tagesbericht eine Warnung – meist stecken Ausfälle oder Rotation dahinter. Die Auswertung „Bester Zeitpunkt“ zeigt je Zeitfenster vor Anpfiff (über 72 h bis unter 1 h), welchen CLV die damalige Quote gegen die faire Schlussquote gehabt hätte. Frühquoten fließen nie als aktuelle Quote in eine Analyse ein: Gelingt dort das Lesen nicht, gilt nur eine manuell eingetragene oder höchstens drei Stunden alte Quote. Einstellungen → Frühquoten.
+**Frühquoten und bester Zeitpunkt.** Einmal am Tag lädt die App den Spielplan der nächsten sieben Tage (nur laden, keine Analyse). Für noch nicht analysierte Spiele liest sie die Referenzquote alle 12 Stunden und die Tipico-Quote ab 36 Stunden vor Anpfiff alle 12 Stunden – immer nur eine Abfrage mit einer Minute Pause, nie während einer Analyse oder Wette. Die Tabs dafür öffnen im Hintergrund und kommen nicht nach vorn (`fruehquoten.hintergrund`). Bewegt sich die faire Wahrscheinlichkeit eines Ausgangs seit der ersten Quote um mindestens 4 Prozentpunkte, erscheint im Spieltag ein Pfeil (z. B. „1 ▲ 5,2“), im Spieldetail ein Hinweis und im Tagesbericht eine Warnung – meist stecken Ausfälle oder Rotation dahinter. Die Auswertung „Bester Zeitpunkt“ zeigt je Zeitfenster vor Anpfiff (über 72 h bis unter 1 h), welchen CLV die damalige Quote gegen die faire Schlussquote gehabt hätte. Im Datenpaket steht der Quotenverlauf seit der ersten Quote (fair je Ausgang, Tipico erste und letzte Quote) mit dem Hinweis, Bewegungen über 2 Prozentpunkte zu erklären. Die Tippkarte nennt einen Rat: „jetzt setzen“ (Markt läuft zum Tipp), „warten, Nachrichten prüfen“ (gegen den Tipp) oder „kein Zeitdruck“. Frühquoten fließen nie als aktuelle Quote in eine Analyse ein: Gelingt dort das Lesen nicht, gilt nur eine manuell eingetragene oder höchstens drei Stunden alte Quote. Einstellungen → Frühquoten.
+
+**Probelauf-Tipps und Ampel-Prüfung.** Karte 15 wertet jeden Probelauf-Tipp mit der gelesenen Tipico-Quote – auch die, die nie auf den Wettschein kamen (z. B. weil Tipico abgemeldet war). Getrennt nach Tipp, Ampel beim Tipp, Wettschein und Liga, je 1 €, ohne Wirkung auf die Limits. Karte 16 prüft die Bremsen: Je Spiel der beste Tipp zur Tipico-Quote, getrennt nach Ampel, nach der Regel, die Rot auslöste, und nach dem Veto eines Analysten. Gute Bremsen heißt: Rot schneidet schlechter ab als Grün.
+
+**Nachbetrachtung.** Nach dem Abpfiff zeigt das Spieldetail ohne KI-Aufruf: Tipp der App und Prognose richtig oder falsch, wer näher am Ergebnis lag als der Markt (Brier), welche Begründungen aufgingen und welche nicht. Vor der nächsten Analyse eines dieser Teams stehen die letzten beiden Nachbetrachtungen je Team als Rückblick im Datenpaket – als Hinweis, nicht als Regel.
 
 **CLV je Stimme.** Die Auswertung prüft für Claude, Gemini, Statistikmodell, Konsens und Prognose-Tipp, ob ihre Wette die faire Schlussquote geschlagen hätte, und ob sich der Markt bis zum Anpfiff in ihre Richtung bewegte. Das ist der früheste ehrliche Hinweis auf echtes Können.
 
@@ -303,7 +314,7 @@ Gehen Sie in dieser Reihenfolge vor:
 Mit dem Autopilot arbeitet die App ohne Klick, auch wenn Sie nicht am PC sitzen:
 
 1. **Spieltag laden:** einmal am Tag automatisch (bei Fehlern erneut nach 15 Minuten).
-2. **Analyse.** Der Standardstart liegt 45 Minuten vor Anpfiff. Die App nutzt den Kaltstart-Ablauf. Wenn die offiziellen Startelfen später eintreffen, folgt das Aufstellungsupdate gesondert.
+2. **Analyse.** Der Standardstart liegt 150 Minuten vor Anpfiff: Runden 1 bis 3 laufen in Ruhe, ab 75 Minuten vor Anpfiff prüft die App die offiziellen Startelfen und startet dann Runde 4 (normaler Ablauf, kein Kaltstart mit 6 % Mindest-Edge).
 3. **Setzen:** direkt nach der Analyse **1 €** bei Tipico.
    - Modus „Jedes analysierte Spiel“: auf den Tipp mit dem größten Edge (bei Grün die Empfehlung). Ist die Ampel nicht grün, wird die Wette als „Übersteuert“ geloggt.
    - Modus „Nur grüne Spiele“: nur bei grüner Ampel.
@@ -316,7 +327,8 @@ Mit dem Autopilot arbeitet die App ohne Klick, auch wenn Sie nicht am PC sitzen:
 **Damit es ohne Sie läuft:**
 - `autostart_einrichten.bat` einmal ausführen. Nach jeder Windows-Anmeldung starten dann der Wettsyndikat-Chrome und die App unsichtbar. Entfernen: `autostart_entfernen.bat`.
 - Die angemeldete Windows-Sitzung, das eigene Chrome-Profil und die Internetverbindung laufen weiter. Der laufende Dienst fordert den Schutz vor automatischem Standby an.
-- Im Wettsyndikat-Chrome bei tipico.de mit **„Angemeldet bleiben“** einloggen. Tipico meldet Sitzungen sonst nach einiger Zeit ab, und die App gibt nie selbst ein Passwort ein. Ist der Login weg, setzt der Autopilot nicht, und unter Ausführung steht „Bitte bei tipico.de neu einloggen“.
+- Im Wettsyndikat-Chrome bei tipico.de mit **„Angemeldet bleiben“** einloggen. Tipico meldet Sitzungen nach einiger Zeit ab, und die App gibt nie selbst ein Passwort ein. Je Anstoßzeit prüft die App die Anmeldung 10 Minuten bevor sie frühestens setzt (`tipico_login`). Ist die Sitzung abgelaufen, klickt sie im eigenen Tab auf „Anmelden“; kommt Tipico mit der gespeicherten Sitzung zurück, geht es weiter. Verlangt Tipico ein Passwort, warnen Übersicht, Tagesbericht und Ausführung („Bitte bei tipico.de neu einloggen“) – anmelden müssen Sie sich selbst. Direkt vor jeder Wette versucht die App dieselbe Wiederaufnahme noch einmal.
+- Tipicos Hinweis „Deine 30-Tage Übersicht“ (Einsätze und Gewinn/Verlust, Spielerschutz) bestätigt die App mit seinem einzigen Knopf „Bestätigen“ und protokolliert das. Jedes andere unbekannte Fenster führt weiter zum Abbruch (`tipico.hinweis_dialoge`).
 - Die lokalen Logins von Claude und Gemini müssen gültig sein (Start → „KI-Status prüfen“).
 
 Was der Autopilot getan hat, steht unter **Ausführung** (Kennzeichen „Autopilot“) und im **Logbuch**. Der **NOT-AUS** stoppt auch den Autopilot.
@@ -337,6 +349,12 @@ Grenzwerte ändern Sie unter **Einstellungen**. Das Lockern von Sperren, das Aus
 | Mindest-Edge | 4 % (Kaltstart 6 %) | Mindestvorsprung bei der Tipico-Quote |
 | Max. Streuung | 8 Prozentpunkte | größte erlaubte Uneinigkeit der Modelle |
 | Quotenbereich | 1,60 bis 5,00 | nur Quoten in diesem Bereich |
+| Höchster plausibler Edge | 15 % | Regel U: darüber gilt der Edge als Fehleinschätzung |
+| Dämpfung Unentschieden / Außenseiter | 50 % / 50 % ab Quote 4,00 | so viel der KI-Abweichung vom Markt zählt für Edge und Mindestquote |
+| Analyse im Autopilot | 150 Minuten vor Anpfiff | Runden 1–3, danach Runde 4 mit den Startelfen |
+| Startelfen prüfen ab | 75 Minuten vor Anpfiff | danach Runde 4 und im Autopilot die Wette |
+| Tipico-Anmeldung prüfen | 10 Minuten vor dem frühesten Setzen | je Anstoßzeit einmal, Sitzung ggf. wiederaufnehmen |
+| Torerwartung: Anteil Statistikmodell | 10 % | Rest aus den Marktquoten |
 | Wettfenster | 60 bis 5 Minuten vor Anpfiff | Zeitraum für „im Wettfenster“ |
 | Harte Vorfrist | mehr als 2 Minuten vor Anpfiff | späteste Analyse- und Wettannahmegrenze im Betrieb |
 | Probelauf | an | beim ersten Start an |
@@ -397,7 +415,9 @@ Der Standard ist der **lokale Login** über die KI-Brücke. Browser und API sind
 | „Nutzungslimit gemeldet“ | Das Modell hat sein Kontingent erreicht. Später unter Start oder Einstellungen „zurücksetzen“. |
 | KI-Brücke läuft nicht / Analyst rot | Node.js installiert? `installieren.bat` erneut ausführen. Login fehlt? Abschnitt 3a. Details: `daten\bruecke.log`. |
 | „Referenzquote nicht gefunden“ | Im Spieldetail unter „Quote manuell eintragen“ die Quote eintragen und die Analyse erneut starten. |
-| „Wartet auf offizielle Aufstellungen“ | Der Zeitplan prüft ab 45 Minuten vor Anpfiff FotMob und bei Bedarf Kicker. Zwei bestätigte Startelfen sind für Runde 4 erforderlich. Bei Abruffehlern stehen die Quellen im Spieldetail und im Protokoll. |
+| „Wartet auf offizielle Aufstellungen“ | Der Zeitplan prüft ab 75 Minuten vor Anpfiff FotMob und bei Bedarf Kicker. Zwei bestätigte Startelfen sind für Runde 4 erforderlich. Bei Abruffehlern stehen die Quellen im Spieldetail und im Protokoll. |
+| „Spiel bei Tipico nicht gefunden“ | Die App sucht in vier Stufen: Ligaseite, Ligaseite mit unscharfen Namen und Anstoßzeit (Sunderland AFC, Brighton & Hove), Teamseite, Tipico-Suche. Tipico-Schreibweisen, die so gefunden und geprüft wurden, merkt sie sich. Fehlt ein Spiel trotzdem, den Namen in `config/teams.yaml` ergänzen. |
+| „Unbekannter Dialog“ bei Tipico | Bekannte Hinweis-Fenster bestätigt die App selbst (`tipico.hinweis_dialoge`). Jedes andere Fenster stoppt sie – bitte selbst ansehen; ist es ein harmloser Hinweis, kann er dort mit Mustern und Knopf ergänzt werden. |
 | Wette „nicht platziert“ | Der Grund steht dabei, zum Beispiel „Quote gefallen“, „Spiel nicht eindeutig“ oder „Captcha erkannt“. Das ist so gewollt: Im Zweifel setzt die App nicht. |
 | Wette „unklar“ | Der Platzierungsklick hatte begonnen, aber der Ausgang ist offen (NOT-AUS, Timeout, Verbindungsabbruch, technische Meldung wie „Netzwerkfehler“, App-Neustart oder Bestätigung ohne Wett-ID; nur eine eindeutige Ablehnung durch Tipico gibt das Spiel wieder frei). Das Spiel bleibt gesperrt. Unter Ausführung auf „In ‚Meine Wetten‘ prüfen“ klicken: Automatisch geklärt wird **nur über die Tipico-Wett-ID**; dass beide Teamnamen dort stehen, reicht nicht. Sonst selbst nachsehen und das Ergebnis eintragen. **Nie blind erneut setzen.** |
 | „Schalter ‚Alle Quotenänderungen akzeptieren‘ nicht eindeutig erkennbar“ | Vor jedem echten Klick muss die App diesen Schalter finden und eindeutig als **aus** erkennen; sonst setzt sie nicht. Erscheint die Meldung, obwohl der Schalter in Tipico aus ist, hat Tipico die Seite geändert: Selektor `alle_quotenaenderungen` (bzw. `wettschein_einstellungen`) in `config/selektoren.yaml` anpassen (Abschnitt 11). |
@@ -441,21 +461,22 @@ tipico\
 ├─ wettsyndikat\     Programmcode
 │  ├─ rechnung.py    Formeln (fair, Konsens, Edge, Mindestquote, Brier, CLV)
 │  ├─ datenblock.py  Datenblock lesen und prüfen
-│  ├─ ampel.py       Regeln E R S G Q A L, Anzeige-Stufen
-│  ├─ modell.py      Statistikmodell (Dixon-Coles-Poisson)
+│  ├─ ampel.py       Regeln E U R S G Q A L, Dämpfung bei X und Außenseitern, Anzeige-Stufen
+│  ├─ modell.py      Statistikmodell (Dixon-Coles-Poisson), Torerwartung aus Marktquoten
 │  ├─ tipps.py       Prognose-Tipps und Kombi-Vorschläge
 │  ├─ kombibuch.py   Papier-Kombis mitschreiben und abrechnen
-│  ├─ auswertung.py  Brier, RPS, Skill, MAPD, Rangliste, Gewichte
+│  ├─ auswertung.py  Brier, RPS, Skill, MAPD, Rangliste, Gewichte, Probelauf-Wertung, Ampel-Prüfung
+│  ├─ nachbetrachtung.py  Nachbetrachtung je Spiel und Rückblick fürs Datenpaket
 │  ├─ historie.py    Historischer Check (football-data.co.uk), Über/Unter-Rückblick
 │  ├─ elo.py         Elo über mehrere Spielzeiten, geordnetes Logit für 1X2
 │  ├─ sicherung.py   tägliche Datenbank-Sicherung und Wiederherstellung
 │  ├─ teams.py       Vereinsnamen aller fünf Ligen zuordnen
 │  ├─ sperren.py     harte Sperren
 │  ├─ analyse.py     Runden 1–4, Kaltstart, Advocatus Diaboli
-│  ├─ zeitplan.py    Aufstellungen, Wettfenster, Schlussquote, Ergebnis
+│  ├─ zeitplan.py    Aufstellungen, Tipico-Anmeldung, Wettfenster, Schlussquote, Ergebnis
 │  ├─ vorbereitung.py  Tagesplan, Verbindungen und lokale Entwürfe
 │  ├─ betrieb.py     Überwachung des lokalen Servers
-│  ├─ autopilot.py   Spieltag laden, Analyse 45 Min. vor Anpfiff, automatisch setzen
+│  ├─ autopilot.py   Spieltag laden, Analyse 150 Min. vor Anpfiff, automatisch setzen
 │  ├─ ki.py          Client der KI-Brücke (Start, Status, Aufträge)
 │  ├─ adapter\       Claude und Gemini: lokal (Brücke), Browser oder API
 │  ├─ daten\         FotMob (Spielplan, Kalender, Belastung), Kicker, Oddsportal, weitere Märkte, Datenpaket

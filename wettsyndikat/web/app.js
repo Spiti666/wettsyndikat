@@ -204,15 +204,21 @@ async function render(still = false) {
     if (!still) $("#inhalt").innerHTML = `<p class="leise">Lade …</p>`;
     await ROUTEN[r.name].render(r.param, still);
     if (nummer !== renderNummer) {
-      // Veraltete Darstellung: War die neuere schon fertig, hat diese sie evtl. überschrieben -> neu zeichnen
+      // Veraltete Darstellung hat die neuere evtl. überschrieben: War die neuere schon fertig, sofort neu
+      // zeichnen – sonst, sobald sie fertig (oder an der überschriebenen Seite gescheitert) ist
       if (fertigNummer === renderNummer) setTimeout(() => render(), 0);
+      else veraltetGeschrieben = true;
       return;
     }
     fertigNummer = nummer;
   } finally {
-    if (nummer === renderNummer) renderLaeuft = false;
+    if (nummer === renderNummer) {
+      renderLaeuft = false;
+      if (veraltetGeschrieben) { veraltetGeschrieben = false; setTimeout(() => render(), 0); }
+    }
   }
 }
+let veraltetGeschrieben = false;
 function eingabeAktiv() {
   const a = document.activeElement;
   return a && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName);
@@ -700,9 +706,9 @@ async function renderSpiel(id, still) {
       ${AUSG.map((a) => `<td class="zahl mono">${pl[m] ? pp(pl[m][a]) : "–"}</td>`).join("")}</tr>`).join("") +
     `<tr><td><strong>Konsens</strong></td>${AUSG.map((a) => `<td class="zahl mono"><strong>${B.konsens_r1 ? pct(B.konsens_r1[a]) : "–"}</strong></td>`).join("")}
       ${AUSG.map((a) => `<td class="zahl mono"><strong>${B.konsens ? pct(B.konsens[a]) : "–"}</strong></td>`).join("")}</tr>`;
-  const regelCodes = ["E", "R", "S", "G", "Q", "A", "L"];
-  const regeln = B.regeln && Object.keys(B.regeln).length ? regelCodes.map((c) => `<tr><td><strong>${c}</strong> <span class="klein leise">${esc(r.daten.regel_texte[c])}</span></td>
-      ${AUSG.map((a) => { const x = B.regeln[a][c]; return `<td title="${esc(x.text)}"><span class="${x.ok ? "ok" : "nok"}">${x.ok ? "✓" : "✗"}</span> <span class="klein leise">${esc(x.text)}</span></td>`; }).join("")}</tr>`).join("")
+  const regelCodes = ["E", "U", "R", "S", "G", "Q", "A", "L"].filter(c => B.regeln && AUSG.some(a => B.regeln[a]?.[c]));
+  const regeln = B.regeln && Object.keys(B.regeln).length ? regelCodes.map((c) => `<tr><td><strong>${c}</strong> <span class="klein leise">${esc(r.daten.regel_texte[c] || "")}</span></td>
+      ${AUSG.map((a) => { const x = B.regeln[a][c]; if (!x) return "<td class='leise'>–</td>"; return `<td title="${esc(x.text)}"><span class="${x.ok ? "ok" : "nok"}">${x.ok ? "✓" : "✗"}</span> <span class="klein leise">${esc(x.text)}</span></td>`; }).join("")}</tr>`).join("")
     : `<tr><td colspan="4" class="leise">Regel-Check folgt, sobald Runde 3 und die Quoten vorliegen.</td></tr>`;
   const argumente = ergebnisModelle.map((m) => {
     const a = (B.argumente || {})[m];
@@ -748,7 +754,8 @@ async function renderSpiel(id, still) {
         ${quotenZeile("Referenz" + (ref.anbieter ? ` (${esc(ref.anbieter)})` : ""), ref.quoten, uhr(ref.zeit))}
         ${fairZeile}
         ${quotenZeile("Tipico", tip.quoten, uhr(tip.zeit))}
-        ${B.edge ? `<tr><td>Edge</td>${AUSG.map((a) => `<td class="zahl mono ${B.edge[a] >= B.min_edge ? "ok" : ""}">${pct(B.edge[a])}</td>`).join("")}<td class="klein leise">Konsens × Tipico − 1</td></tr>` : ""}
+        ${B.edge ? `<tr><td>Edge</td>${AUSG.map((a) => `<td class="zahl mono ${B.edge[a] >= B.min_edge ? "ok" : ""}">${pct(B.edge[a])}</td>`).join("")}<td class="klein leise">${B.konsens_wette ? "Konsens (bei X und Außenseitern gedämpft)" : "Konsens"} × Tipico − 1</td></tr>` : ""}
+        ${B.konsens_wette ? `<tr><td>Konsens für den Edge</td>${AUSG.map((a) => `<td class="zahl mono">${pct(B.konsens_wette[a])}</td>`).join("")}<td class="klein leise">X und Quoten ab ${quote(4)}: halbe KI-Abweichung vom Markt</td></tr>` : ""}
         ${B.streuung ? `<tr><td>Streuung</td>${AUSG.map((a) => `<td class="zahl mono">${komma(B.streuung[a] * 100, 1)} Pp</td>`).join("")}<td class="klein leise">max − min</td></tr>` : ""}
         ${B.mindestquoten ? `<tr><td>Mindestquote</td>${AUSG.map((a) => `<td class="zahl mono">${quote(B.mindestquoten[a])}</td>`).join("")}<td class="klein leise">(1 + MIN_EDGE) / Konsens</td></tr>` : ""}
       </table>
@@ -764,7 +771,8 @@ async function renderSpiel(id, still) {
       <div class="karte"><h2>Verlauf</h2>${verlaufHtml(r.daten.verlauf, B)}</div>
       <div class="karte"><h2>Stärke und Belastung</h2>${staerkeHtml(B, s)}</div>
     </div>
-    ${(B.prognose?.maerkte || []).length ? `<div class="karte abstand tab-scroll"><h2>Weitere Märkte <span class="klein leise">nur Papier</span></h2>
+    ${nachbetrachtungHtml(r.daten.nachbetrachtung, r.daten.rueckblick, s.id)}
+    ${(B.prognose?.maerkte || []).length ? `<div class="karte abstand tab-scroll"><h2>Weitere Märkte <span class="klein leise">nur Papier · Grundlage: ${esc((B.prognose.maerkte.find(m => m.basis) || {}).basis || "Statistikmodell")}</span></h2>
       <table class="klein mtabelle"><thead><tr><th>Markt</th><th class="zahl">Chance</th><th class="zahl">fair</th><th class="zahl">Quote</th><th class="zahl">Edge</th></tr></thead>${maerkteTabelle(B.prognose.maerkte)}</table></div>` : ""}
     <div class="karte abstand tab-scroll"><h2>Regel-Check</h2><table><thead><tr><th>Regel</th><th>1 Heimsieg</th><th>X Unentschieden</th><th>2 Auswärtssieg</th></tr></thead>${regeln}</table></div>
     <h3>Argumente kompakt</h3><div class="raster">${argumente}</div>
@@ -800,6 +808,24 @@ async function renderSpiel(id, still) {
     const r2 = await aktion("POST", `/api/spiel/${s.id}/ergebnis`, { tore_heim: parseInt($("#e-h").value, 10), tore_auswaerts: parseInt($("#e-a").value, 10) }, "Ergebnis gespeichert");
     if (r2.ok) render(true);
   };
+}
+
+// Nachbetrachtung (nach Abpfiff) und Rückblick auf frühere Analysen der Teams
+function nachbetrachtungZeile(n) {
+  const st = (n.stimmen || []).map(x => `<span class="${x.besser_als_markt ? "ok" : x.besser_als_markt === false ? "nok" : ""}" title="Brier ${komma(x.brier, 3)} (Markt ${komma(n.brier_markt, 3)})">${esc(x.name)}</span>`).join(" · ");
+  const g = (liste, titel, kl) => (liste || []).length ? `<div class="klein"><b class="${kl}">${titel}:</b> ${liste.slice(0, 2).map(x => `„${esc(x.faktor)}“ <span class="leise">(${esc(x.modell)}, ${x.pp > 0 ? "+" : ""}${komma(x.pp, 0)} Pp auf ${esc(x.ausgang)})</span>`).join("; ")}</div>` : "";
+  return `<div class="nachbetr"><div><b>${esc(n.heim)} – ${esc(n.auswaerts)} ${esc(n.endstand || "")}</b> <span class="klein leise">${esc(n.datum)}</span>
+      ${n.tipp ? ` · Tipp der App <b>${esc(n.tipp)}</b> <span class="${n.tipp_richtig ? "ok" : "nok"}">${n.tipp_richtig ? "traf" : "traf nicht"}</span>` : ""}
+      ${n.prognose ? ` · Prognose <b>${esc(n.prognose)}</b> <span class="${n.prognose_richtig ? "ok" : "nok"}">${n.prognose_richtig ? "✓" : "✗"}</span>` : ""}</div>
+    ${st ? `<div class="klein">Näher am Ergebnis als der Markt (grün) oder weiter weg (rot): ${st}</div>` : ""}
+    ${g(n.aufgegangen, "Aufgegangen", "ok")}${g(n.nicht_aufgegangen, "Nicht aufgegangen", "nok")}</div>`;
+}
+function nachbetrachtungHtml(n, rueck, sid) {
+  const frueher = (rueck || []).filter(x => x.spiel_id !== sid);
+  if (!n && !frueher.length) return "";
+  return `<div class="karte abstand"><h2>Nachbetrachtung <span class="klein leise">ohne KI aus Runden und Endstand</span></h2>
+    ${n ? nachbetrachtungZeile(n) : `<p class="klein leise">Folgt nach dem Abpfiff.</p>`}
+    ${frueher.length ? `<h3 class="abstand">Rückblick auf frühere Analysen dieser Teams <span class="klein leise">geht so auch ins Datenpaket</span></h3>${frueher.map(nachbetrachtungZeile).join("")}` : ""}</div>`;
 }
 
 // Verlauf (Runden und Quoten), Elo und Belastung im Spieldetail
@@ -904,11 +930,13 @@ function sparkline(werte, titel) {
     <polyline points="${pkt}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 }
 const TREND_TEXT = { zum_tipp: "Markt läuft zum Tipp", gegen_tipp: "Markt läuft gegen den Tipp", stabil: "Quote stabil", unbekannt: "Verlauf folgt" };
+const TREND_RAT = { zum_tipp: "jetzt setzen", gegen_tipp: "warten, Nachrichten prüfen", stabil: "kein Zeitdruck" };
 function trendHtml(t) {
   if (!t) return "";
   const q = (t.tipico || []).map(p => p.quote);
   const f = (t.referenz_fair || []).map(p => p.fair * 100);
   return `<details class="trend ${esc(t.richtung)}"><summary><b>${esc(TREND_TEXT[t.richtung] || t.richtung)}</b>
+      ${TREND_RAT[t.richtung] ? `<span class="pille">Rat: ${esc(TREND_RAT[t.richtung])}</span>` : ""}
       ${t.aenderung_quote != null && q.length > 1 ? `<span class="klein leise">Tipico ${quote(q[0])} → ${quote(q[q.length - 1])}</span>` : ""}</summary>
     <div class="trendinhalt">${q.length > 1 ? `<div><span class="klein leise">Tipico-Quote</span>${sparkline(q, "Tipico-Quote im Verlauf")}</div>` : ""}
       ${f.length > 1 ? `<div><span class="klein leise">Markt fair</span>${sparkline(f, "Faire Marktwahrscheinlichkeit im Verlauf")}</div>` : ""}</div>
@@ -1265,6 +1293,7 @@ async function renderLogbuch() {
         <td class="zahl">${e.clv !== null && e.clv !== undefined ? pct(e.clv) : (e.schatten?.clv !== undefined ? `<span class="leise">${pct(e.schatten.clv)}</span>` : "–")}</td>
         <td>${esc(e.endstand || "–")}</td><td class="zahl">${e.gewinn !== null && e.gewinn !== undefined ? euro(e.gewinn) : "–"}</td></tr>`;
     }).join("");
+    if (!$("#lb-tab")) return;      // Ansicht inzwischen gewechselt
     $("#lb-tab").innerHTML = r.daten.length ? `<div class="karte tab-scroll"><table><thead><tr><th>Anpfiff</th><th>Spiel</th><th>Konsens</th><th>Ampel</th><th>Entscheidung</th><th>Wette</th>
       <th>Schattenwette</th><th>Schlussquote fair</th><th class="zahl">CLV</th><th>Endstand</th><th class="zahl">G/V</th></tr></thead><tbody>${zeilen}</tbody></table></div>
       <p class="klein leise">Jedes analysierte Spiel steht hier, auch ohne Wette. CLV in Grau = Schattenwette. Klick öffnet das Spieldetail mit Chats und Screenshots.</p>`
@@ -1277,6 +1306,17 @@ async function renderLogbuch() {
 
 // ---------------------------------------------------------------------------------------------
 // 8.2 Auswertung
+const papierKopf = `<thead><tr><th></th><th class="zahl">Tipps</th><th class="zahl">Treffer</th><th class="zahl">G/V je 1 €</th><th class="zahl">Rendite</th><th class="zahl" title="Quote gegen die faire Schlussquote">CLV</th></tr></thead>`;
+function papierZeile(g) {
+  return `<b>${g.anzahl}</b> Tipps, ${g.abgerechnet} abgerechnet · Treffer ${pct(g.trefferquote, 0)} · G/V ${euro(g.gewinn_1e)} · Rendite ${g.rendite == null ? "–" : (g.rendite > 0 ? "+" : "") + pct(g.rendite, 1)} · CLV ${g.clv == null ? "–" : (g.clv > 0 ? "+" : "") + pct(g.clv, 1)}`;
+}
+function papierGruppen(titel, gruppen) {
+  if (!(gruppen || []).length) return "";
+  return `<tr class="mgruppe"><th colspan="6">${esc(titel)}</th></tr>` + gruppen.map(g => `<tr><td>${g.roh ? g.name : esc(g.name)}</td><td class="zahl">${g.anzahl}</td>
+    <td class="zahl">${g.abgerechnet ? `${g.treffer}/${g.abgerechnet}` : "–"}</td><td class="zahl mono">${g.abgerechnet ? euro(g.gewinn_1e) : "–"}</td>
+    <td class="zahl mono ${g.rendite > 0 ? "ok" : g.rendite < 0 ? "nok" : ""}">${g.rendite == null ? "–" : (g.rendite > 0 ? "+" : "") + pct(g.rendite, 0)}</td>
+    <td class="zahl mono ${g.clv > 0 ? "ok" : g.clv < 0 ? "nok" : ""}">${g.clv == null ? "–" : (g.clv > 0 ? "+" : "") + pct(g.clv, 1)}</td></tr>`).join("");
+}
 async function renderAuswertung() {
   $("#inhalt").innerHTML = `<div class="zeile zwischen"><h1>Auswertung</h1>${filterHtml("aw")}</div><div id="aw-inhalt"></div>
     <section id="historie" class="abstand"></section>`;
@@ -1293,7 +1333,9 @@ async function renderAuswertung() {
     const gruppe = (g) => `${g.anzahl} Wetten (${g.abgerechnet} abgerechnet) · Treffer ${pct(g.trefferquote, 0)} · CLV ${pct(g.clv)} · G/V ${euro(g.gewinn)} · Rendite ${pct(g.rendite)}`;
     const F = A.filter, U = A.uebersteuert;
     const gv = A.gewichte_vorschlag;
-    $("#aw-inhalt").innerHTML = `
+    const awZiel = $("#aw-inhalt");
+    if (!awZiel) return;            // Ansicht inzwischen gewechselt
+    awZiel.innerHTML = `
       ${A.hinweis ? `<div class="rotbox"><strong>Hinweis:</strong> ${esc(A.hinweis)}</div>` : ""}
       <p class="leise">${A.spiele} analysierte Spiele, davon ${A.spiele_mit_ergebnis} mit Ergebnis · ${A.wetten_gesamt} echte Wetten insgesamt.</p>
       <div class="raster">
@@ -1361,6 +1403,20 @@ async function renderAuswertung() {
             <td class="zahl">${z.bewegung != null ? komma(z.bewegung * 100, 1) + " Pp" : "–"}</td></tr>`).join("")}</table>`
           : `<div class="klein leise">Braucht Spiele mit Quoten zu mehreren Zeitpunkten und gesicherter Schlussquote. Die Frühquoten sammeln das ab jetzt automatisch.</div>`}
           <div class="klein leise">Je Spiel der Prognose-Tipp. Höherer CLV = bessere Quote als am Ende fair war. ${A.zeitpunkt.bestes_tipico ? `Bisher am besten bei Tipico: <b>${esc(A.zeitpunkt.bestes_tipico)}</b> vorher.` : "Tipico wird erst ab 36 Stunden vorher gelesen."}</div></div>
+        <div class="karte"><h2>15 · Probelauf-Tipps <span class="pille">Papier</span></h2>
+          ${A.probelauf.gesamt.anzahl ? `<div class="klein">${papierZeile(A.probelauf.gesamt)}</div>
+          <table class="klein abstand">${papierKopf}
+            ${papierGruppen("Tipp", A.probelauf.tipp)}${papierGruppen("Ampel beim Tipp", A.probelauf.ampel)}
+            ${papierGruppen("Wettschein", A.probelauf.wettschein)}${papierGruppen("Liga", A.probelauf.liga)}</table>`
+          : `<div class="klein leise">Noch keine Probelauf-Tipps.</div>`}
+          <div class="klein leise">Jeder Probelauf-Tipp zählt mit der gelesenen Tipico-Quote – auch wenn er nie auf den Wettschein kam (z. B. weil Tipico abgemeldet war). Je 1 €, ohne echtes Geld, ohne Wirkung auf die Limits.</div></div>
+        <div class="karte"><h2>16 · Ampel-Prüfung <span class="klein leise">wären die gebremsten Tipps gut gewesen?</span></h2>
+          ${A.ampel_pruefung.spiele ? `<table class="klein">${papierKopf}
+            ${papierGruppen("Ampel", A.ampel_pruefung.ampel)}
+            ${papierGruppen("Rot wegen Regel", A.ampel_pruefung.regeln.map(g => ({ ...g, name: `${g.name} <span class="leise">${esc(g.text)}</span>`, roh: true })))}
+            ${papierGruppen("Veto eines Analysten (Regel R)", A.ampel_pruefung.vetos)}</table>`
+          : `<div class="klein leise">Noch keine Spiele mit Endstand und Tipico-Quote.</div>`}
+          <div class="klein leise">Je Spiel der beste Tipp (bei Grün die Empfehlung) zur Tipico-Quote der letzten Bewertung. Gute Bremsen: Rot schneidet schlechter ab als Grün. Kleine Stichproben schwanken stark – erst ab etwa 50 Spielen je Zeile belastbar.</div></div>
         ${gv ? `<div class="karte"><h2>Gewichte-Vorschlag</h2><div class="klein">vom ${esc(gv.datum)} · ${gv.spiele} Spiele · Status: ${esc(gv.status)}</div>
           <table class="klein">${MODELLE.map((m) => `<tr><td>${m}</td><td class="zahl">${komma(gv.gewichte[m], 3)}</td></tr>`).join("")}</table>
           <div class="klein leise">Übernehmen in den Einstellungen.</div></div>` : ""}
@@ -1480,11 +1536,16 @@ const FELDER = [
     ["regeln.quote_min", "Quotenbereich von", "Regel Q"],
     ["regeln.quote_max", "Quotenbereich bis", ""],
     ["regeln.grund_aehnlichkeit", "Regel G: Ähnlichkeit zweier Gründe (0–1)", "ab diesem Wert gilt ein Grund als von zwei Modellen genannt"],
+    ["regeln.max_edge", "Regel U: höchster plausibler Edge (%)", "darüber gilt der Edge als Fehleinschätzung", "pct"],
+    ["regeln.remis_daempfung", "Unentschieden: zählender Anteil der KI-Abweichung (%)", "50 % = halbe Abweichung vom fairen Markt · 100 % = keine Dämpfung", "pct"],
+    ["regeln.aussenseiter_ab", "Außenseiter ab Tipico-Quote", ""],
+    ["regeln.aussenseiter_daempfung", "Außenseiter: zählender Anteil der KI-Abweichung (%)", "", "pct"],
   ]],
   ["Wettfenster", [
     ["wettfenster.start_minuten_vor_anpfiff", "Wettfenster ab (Minuten vor Anpfiff)", ""],
     ["wettfenster.ende_minuten_vor_anpfiff", "Wettfenster bis (Minuten vor Anpfiff)", ""],
     ["wettfenster.min_minuten_vor_anpfiff", "Keine Wette, wenn Anpfiff näher als (Minuten)", ""],
+    ["ablauf.aufstellung_pruefen_ab_min", "Startelfen prüfen ab (Minuten vor Anpfiff)", "danach Runde 4 und – im Autopilot – gleich die Wette"],
     ["wettsteuer", "Wettsteuer (%)", "0, solange Tipico die Steuer selbst trägt", "pct"],
   ]],
   ["Tipps & Kombis", [
@@ -1493,6 +1554,7 @@ const FELDER = [
     ["ablauf.quoten_verlauf_intervall_min", "Quotenverlauf: Quoten neu lesen alle (Minuten)", "analysierte Spiele der nächsten 24 Stunden, nur lesen · 0 = aus"],
     ["tipps.min_spiele_liga_gewicht", "Eigenes Modellgewicht je Liga ab (Spielen)", "vorher gilt das gemeinsame Gewicht aller Ligen"],
     ["modell.elo_anteil", "Elo-Anteil im Statistikmodell (%)", "am Saisonanfang automatisch höher; der Historische Check zeigte 50 % als besten Wert", "pct"],
+    ["modell.tore_modell_anteil", "Torerwartung: Anteil Statistikmodell (%)", "Rest aus den Marktquoten (1X2 und Über/Unter) · im Historischen Check war der Markt am besten", "pct"],
   ]],
 ];
 function holeWert(obj, pfad) { return pfad.split(".").reduce((o, k) => (o ? o[k] : undefined), obj); }
@@ -1518,7 +1580,10 @@ async function renderEinstellungen() {
         <label class="check"><input type="checkbox" data-pfad="vorbereitung.aktiv" data-alt="${!!W.vorbereitung?.aktiv}" ${W.vorbereitung?.aktiv ? "checked" : ""}> Heutige Spiele automatisch analysieren</label>
         <p class="klein leise">Für ausgewählte Spiele lädt die App Daten und Quoten. Sie prüft beide offiziellen Startelfen und legt grüne Empfehlungen lokal zur Bestätigung vor. Das Setzen bleibt manuell. Der Wett-Autopilot hat Vorrang, falls Sie ihn einschalten.</p>
         <label class="check"><input type="checkbox" data-pfad="vorbereitung.tipico_anmeldung" data-alt="${!!W.vorbereitung?.tipico_anmeldung}" ${W.vorbereitung?.tipico_anmeldung ? "checked" : ""}> Tipico-Sitzung automatisch wiederaufnehmen</label>
-        <p class="klein leise">Bei aktiver Vorbereitung nutzt die App die gespeicherte Sitzung im Wettsyndikat-Chrome. Verlangt Tipico ein Passwort oder eine Sicherheitsprüfung, erscheint ein Hinweis.</p></div>
+        <p class="klein leise">Die App nutzt die gespeicherte Sitzung im Wettsyndikat-Chrome – auch im Autopilot direkt vor einer Wette. Verlangt Tipico ein Passwort oder eine Sicherheitsprüfung, erscheint ein Hinweis.</p>
+        <label class="check"><input type="checkbox" data-pfad="tipico_login.aktiv" data-alt="${W.tipico_login?.aktiv !== false}" ${W.tipico_login?.aktiv !== false ? "checked" : ""}> Tipico-Anmeldung vor dem Setzen prüfen</label>
+        <div class="einst-gruppe"><label for="f-tl">Minuten vor dem Setzen</label><input type="number" step="1" id="f-tl" data-pfad="tipico_login.minuten_vor_wette" data-alt="${W.tipico_login?.minuten_vor_wette ?? 10}" value="${W.tipico_login?.minuten_vor_wette ?? 10}"></div>
+        <p class="klein leise">Je Anstoßzeit einmal, kurz bevor die App frühestens setzt (Startelfen-Prüfung). Ist die Sitzung abgelaufen und nicht wiederherstellbar, warnt die App in der Übersicht – anmelden musst du dich selbst.</p></div>
       <div class="karte"><h2>Wett-Autopilot</h2>
         <label class="check"><input type="checkbox" data-pfad="autopilot.aktiv" data-alt="${W.autopilot.aktiv}" ${W.autopilot.aktiv ? "checked" : ""}> Autopilot an – arbeitet ohne Klick</label>
         <div class="einst-gruppe abstand">

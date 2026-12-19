@@ -39,6 +39,10 @@ LOCKERER_WENN_HOEHER = {
     "autopilot.mindestquote_toleranz",
     "regeln.summen_toleranz",
     "wettfenster.start_minuten_vor_anpfiff",
+    "regeln.max_edge",
+    "regeln.remis_daempfung",
+    "regeln.aussenseiter_ab",
+    "regeln.aussenseiter_daempfung",
 }
 # Felder, bei denen ein NIEDRIGERER Wert lockerer ist.
 LOCKERER_WENN_NIEDRIGER = {
@@ -73,7 +77,9 @@ EDITIERBAR: dict[str, type] = {
     "fruehquoten.aktiv": bool, "fruehquoten.hintergrund": bool, "fruehquoten.tage_voraus": int, "fruehquoten.referenz_intervall_std": float,
     "fruehquoten.tipico_ab_std": float, "fruehquoten.tipico_intervall_std": float, "fruehquoten.alarm_pp": float,
     "zusatzdaten.belastung": bool, "zusatzdaten.weitere_maerkte": bool, "zusatzdaten.historie_auffrischen": bool,
-    "ablauf.quoten_verlauf_intervall_min": float,
+    "ablauf.quoten_verlauf_intervall_min": float, "ablauf.aufstellung_pruefen_ab_min": float,
+    "modell.tore_modell_anteil": float,
+    "tipico_login.aktiv": bool, "tipico_login.minuten_vor_wette": float, "regeln.remis_modell_pflicht": bool,
 }
 
 

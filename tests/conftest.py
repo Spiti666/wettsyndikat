@@ -35,6 +35,11 @@ def cfg(tmp_path) -> Konfig:
                  # keine Netzabrufe für Zusatzdaten in Tests (eigene Tests mit nachgebauten Quellen)
                  "zusatzdaten.belastung": False, "zusatzdaten.weitere_maerkte": False,
                  "zusatzdaten.historie_auffrischen": False, "fruehquoten.aktiv": False,  # nur explizite Tests mit simulierten Quellen starten sie
+                 "tipico_login.aktiv": False,   # geplante Anmeldeprüfung nur in eigenen Tests (test_23)
+                 # Dämpfung und Regel U (seit 19.12.2026) nur in eigenen Tests (test_23) – die älteren Tests
+                 # prüfen die Regeln des Bauauftrags
+                 "regeln.remis_daempfung": 1.0, "regeln.aussenseiter_daempfung": 1.0, "regeln.max_edge": 1.0,
+                 "regeln.remis_modell_pflicht": False,
                  # Tests laufen immer mit den Standardwerten des Bauauftrags – unabhängig von den eigenen Einstellungen
                  "grenzen.standardeinsatz": 1.0, "grenzen.max_einsatz": 2.0, "grenzen.max_tageseinsatz": 8.0,
                  "grenzen.tagesverlustlimit": 6.0, "grenzen.wochenverlustlimit": 15.0,

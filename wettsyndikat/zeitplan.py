@@ -1,12 +1,13 @@
 """Zeitpläne (Abschnitt 2, Schritte 5, 8 und 9; Abschnitt 7.2 Wettfenster).
 
-- Ab 45 Minuten vor Anpfiff alle 3 Minuten FotMob und bei Bedarf Kicker auf
+- Ab 75 Minuten vor Anpfiff alle 3 Minuten FotMob und bei Bedarf Kicker auf
   offizielle Aufstellungen prüfen; dann automatisch Runde 4 starten.
 - Analysen, die bis kurz vor Anpfiff nicht fertig sind: „Analyse unvollständig".
 - Wetten „im Wettfenster": warten, bis Runde 4 durch ist und die Ampel noch
   grün ist, dann zwischen WETTFENSTER setzen. Springt die Ampel vorher auf Rot,
   wird der Nutzer erneut gefragt.
 - Beim Anpfiff die Schlussquote der Referenz sichern, nach Abpfiff das Ergebnis.
+- Tipico-Anmeldung je Anstoßzeit 10 Minuten vor dem frühesten Setzen prüfen (Sitzung ggf. wiederaufnehmen).
 - Quotenverlauf: analysierte Spiele der nächsten 24 Stunden regelmäßig neu lesen
   (nur lesen, nichts setzen) und Kombi-Vorschläge als Papier-Kombis mitschreiben.
 """
@@ -65,6 +66,12 @@ class Zeitplan:
     async def takt(self) -> None:
         self.letzter_takt = zeit.iso(zeit.jetzt())
         await asyncio.gather(*(self._pruefen(s) for s in self._relevante_spiele()))
+        try:
+            await self.tipico_anmeldung()
+        except (NotAusAktiv, asyncio.CancelledError):
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Tipico-Anmeldeprüfung fehlgeschlagen")
         await self.wettfenster()
         try:
             self.app.kombis_merken()
@@ -160,6 +167,51 @@ class Zeitplan:
                 and jetzt - self._ergebnis_geprueft.get(sid, 0) >= iv:
             self._ergebnis_geprueft[sid] = jetzt
             await self.ergebnis(s)
+
+    def anmeldung_faellig(self) -> str | None:
+        """Anstoßzeit (ISO), für die jetzt die Tipico-Anmeldung zu prüfen ist – oder ``None``.
+
+        Geprüft wird je Anstoßzeit einmal, ``tipico_login.minuten_vor_wette`` (Standard 10) Minuten bevor die
+        App für diese Spiele frühestens setzt. Frühester Setzzeitpunkt = Beginn der Aufstellungsprüfung
+        (``ablauf.aufstellung_pruefen_ab_min``): danach folgen Runde 4 und gleich die Wette."""
+        if not self.cfg.e("tipico_login.aktiv", True) or not self.app.chrome.verbunden:
+            return None
+        if not (self.cfg.e("autopilot.aktiv") or self.db.wetten_mit_status("wartet_fenster")):
+            return None
+        vor = float(self.cfg.e("tipico_login.minuten_vor_wette", 10) or 10)
+        setzen_ab = self.cfg.f("ablauf.aufstellung_pruefen_ab_min")
+        min_vor = self.cfg.f("wettfenster.min_minuten_vor_anpfiff")
+        geprueft = self.db.zustand("tipico_login_geprueft", []) or []
+        for s in self.db.spiele_am(zeit.heute_lokal().isoformat()):
+            if not s["ausgewaehlt"] or s["analyse_status"] in ("abgewaehlt", "unvollstaendig") or s["ergebnis"]:
+                continue
+            bis = zeit.minuten_bis(s["anpfiff"])
+            if min_vor < bis <= setzen_ab + vor and s["anpfiff"] not in geprueft:
+                return s["anpfiff"]
+        return None
+
+    async def tipico_anmeldung(self) -> None:
+        anpfiff = self.anmeldung_faellig()
+        if not anpfiff or self.app._laufende_wetten:
+            return
+        erg = await self.app.tipico.anmeldung_pruefen()
+        if erg.get("eingeloggt") is None:
+            return                                   # Wette läuft gerade – beim nächsten Takt erneut
+        liste = ((self.db.zustand("tipico_login_geprueft", []) or []) + [anpfiff])[-50:]
+        self.db.setze_zustand("tipico_login_geprueft", liste)
+        ok = bool(erg.get("eingeloggt"))
+        self.app.login_status["Tipico"] = {"ok": ok, "grund": erg.get("grund") or ("eingeloggt" if ok else
+                                                                                  "Bitte bei tipico.de neu einloggen")}
+        if ok:
+            if erg.get("kontostand") is not None:
+                self.app.kontostand = erg["kontostand"]
+            self.app.tipico.wartet_auf_nutzer = None
+            self.db.protokoll("tipico", f"Anmeldung vor den Spielen um {zeit.uhrzeit_text(anpfiff)} geprüft: angemeldet")
+        else:
+            grund = "Bitte bei tipico.de im Wettsyndikat-Chrome anmelden"
+            self.app.tipico.wartet_auf_nutzer = grund
+            self.db.protokoll("tipico", f"Vor den Spielen um {zeit.uhrzeit_text(anpfiff)}: Tipico nicht angemeldet – "
+                                        f"{erg.get('grund') or grund}. Die App gibt kein Passwort ein.", stufe="warnung")
 
     async def schlussquote(self, s: dict) -> None:
         try:

@@ -104,7 +104,12 @@ class TipicoAusfuehrung:
                       f"{einsatz:.2f} €, Mindestquote {mindestquote:.2f}{' (PROBELAUF)' if probelauf_jetzt() else ''}")
             await seite.gehe_zu(self.cfg.sel("tipico.start_url"))
             if not await seite.eingeloggt():
-                raise Abbruch("Bitte bei tipico.de neu einloggen", art="login")
+                # abgelaufene Sitzung einmal über „Anmelden“ wiederaufnehmen (nie mit Passwort)
+                if not (await self._wiederaufnehmen(seite)).get("eingeloggt"):
+                    raise Abbruch("Bitte bei tipico.de neu einloggen", art="login")
+                await seite.gehe_zu(self.cfg.sel("tipico.start_url"))
+                if not await seite.eingeloggt():
+                    raise Abbruch("Bitte bei tipico.de neu einloggen", art="login")
             # 3. Spiel finden
             tagesteams = self._tagesteams(spiel)
             await seite.finde_spiel(spiel, tagesteams=tagesteams)
@@ -249,6 +254,42 @@ class TipicoAusfuehrung:
             if w.get("automatisch") and not self.cfg.e("autopilot.aktiv"):
                 raise VorKlickGestoppt(f"Autopilot wurde ausgeschaltet – {was} nicht ausgeführt, nichts übermittelt")
         return pruefen
+
+    # -- Anmeldung -----------------------------------------------------------------------
+    def wiederaufnahme_erlaubt(self) -> bool:
+        """Sitzung über „Anmelden“ wiederaufnehmen nur im eigenen Wettsyndikat-Chrome und wenn eingeschaltet."""
+        return (self.cfg.e("vorbereitung.tipico_anmeldung") is True
+                and self.cfg.e("chrome.cdp_url") == "http://127.0.0.1:9222")
+
+    async def _wiederaufnehmen(self, seite: TipicoSeite) -> dict:
+        if not self.wiederaufnahme_erlaubt():
+            return {"eingeloggt": False, "grund": "Wiederaufnahme ausgeschaltet"}
+        self._sitzung._pause = None                # jeder geplante Versuch darf einmal „Anmelden“ klicken
+        try:
+            erg = await self._sitzung.pruefen(seite, self.wiederaufnahme_erlaubt)
+        except SeitenProblem as sp:
+            erg = {"eingeloggt": False, "grund": sp.grund}
+        seite.log(f"Tipico-Sitzung: {'wieder aktiv' if erg.get('eingeloggt') else erg.get('grund') or 'nicht angemeldet'}",
+                  "info" if erg.get("eingeloggt") else "warnung")
+        return erg
+
+    async def anmeldung_pruefen(self) -> dict:
+        """Geplante Prüfung kurz vor dem Setzen: angemeldet? Sonst Sitzung wiederaufnehmen.
+        Nie gleichzeitig mit einer Wette, im Hintergrund-Tab, gibt nie ein Passwort ein."""
+        if self._lock.locked():
+            return {"eingeloggt": None, "grund": "Wette läuft gerade"}
+        async with self._lock:
+            page = await self.chrome.neue_seite(hintergrund=True)
+            try:
+                seite = TipicoSeite(page, self.cfg, self.db, self.notaus, self.teams)
+                await seite.gehe_zu(self.cfg.sel("tipico.start_url"))
+                if await seite.eingeloggt():
+                    return {"eingeloggt": True, "kontostand": await seite.kontostand(), "grund": "eingeloggt"}
+                return await self._wiederaufnehmen(seite)
+            except SeitenProblem as sp:
+                return {"eingeloggt": False, "grund": sp.grund}
+            finally:
+                await self.chrome.schliessen(page)
 
     # -- Lesende Hilfen -------------------------------------------------------------
     async def lese_quoten(self, spiel: dict, *, hintergrund: bool = False) -> dict | None:

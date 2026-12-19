@@ -61,6 +61,53 @@ def bewegung_pruefen(db, cfg, spiel_id: str) -> dict | None:
     return eintrag
 
 
+def verlauf_text(db, spiel_id: str) -> list[str] | None:
+    """Abschnitt „Quotenverlauf“ fürs Datenpaket: faire Wahrscheinlichkeit der ersten und letzten
+    Referenzquote je Ausgang, dazu der Tipico-Verlauf. ``None``, solange es nur einen Stand gibt."""
+    def fair(row):
+        try:
+            return R.faire_wahrscheinlichkeiten({"1": row["q1"], "X": row["qx"], "2": row["q2"]})
+        except (TypeError, ValueError, ZeroDivisionError, KeyError):
+            return None
+
+    ref = [r for r in db.alle("SELECT * FROM quoten WHERE spiel_id=? AND art='referenz' ORDER BY zeit", (spiel_id,))
+           if fair(r)]
+    tip = db.alle("SELECT * FROM quoten WHERE spiel_id=? AND art='tipico' ORDER BY zeit", (spiel_id,))
+    if len(ref) < 2 and len(tip) < 2:
+        return None
+
+    def uhr(iso):
+        return zeit.lokal(zeit.parse(iso)).strftime("%d.%m. %H:%M")
+
+    def pz(x):
+        return f"{x * 100:.1f} %".replace(".", ",")
+
+    z = ["[Quotenverlauf seit der ersten Quote] (Quelle: Quotenspeicher der App – Frühquoten und Analysen)"]
+    if len(ref) >= 2:
+        f0, f1 = fair(ref[0]), fair(ref[-1])
+        teile = []
+        for a in R.AUSGAENGE:
+            d = (f1[a] - f0[a]) * 100
+            teile.append(f"{a} {pz(f0[a])} → {pz(f1[a])} ({d:+.1f} Pp)".replace(".", ","))
+        z.append(f"- Fair laut Referenz ({len(ref)} Stände, {uhr(ref[0]['zeit'])} bis {uhr(ref[-1]['zeit'])}): "
+                 + " | ".join(teile))
+        groesste = max(R.AUSGAENGE, key=lambda a: abs(f1[a] - f0[a]))
+        d = (f1[groesste] - f0[groesste]) * 100
+        if abs(d) >= 2.0:
+            z.append(f"- Deutliche Bewegung: {R.AUSGANG_NAME[groesste]} {f'{d:+.1f}'.replace('.', ',')} Prozentpunkte. "
+                     "Der Markt reagiert meist auf Nachrichten (Ausfälle, Rotation, Trainerwechsel) – prüfe, ob "
+                     "die Daten das erklären, bevor du gegen die Bewegung tippst.")
+        else:
+            z.append("- Der Markt ist bisher stabil (keine Bewegung über 2 Prozentpunkte).")
+    if len(tip) >= 2:
+        a0, a1 = tip[0], tip[-1]
+
+        def q(r):
+            return " | ".join(f"{k} = {float(r[s]):.2f}".replace(".", ",") for k, s in (("1", "q1"), ("X", "qx"), ("2", "q2")))
+        z.append(f"- Tipico {uhr(a0['zeit'])}: {q(a0)}; zuletzt {uhr(a1['zeit'])}: {q(a1)}")
+    return z
+
+
 class Fruehquoten:
     def __init__(self, app):
         self.app = app

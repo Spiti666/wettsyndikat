@@ -218,6 +218,7 @@ async def test_fehlender_ligalink_wird_nur_eindeutig_ueber_heimteam_ersetzt(vorb
     kopf = titel + "\nWerder Bremen\n19:30\nmorgen\nBayer Leverkusen"
     page = Mock(evaluate=AsyncMock(side_effect=[[link]] * 10 + [events, kopf]))
     seite = TipicoSeite(page, a.cfg, a.db, a.notaus, a.teams)
+    seite.sel = {**seite.sel, "such_url": None}   # hier geht es nur um die Teamseite (Suche: test_23)
     seite.gehe_zu = AsyncMock()
     monkeypatch.setattr("wettsyndikat.tipico.seite.asyncio.sleep", AsyncMock())
     if fall == "ok":

@@ -2,8 +2,8 @@
 
 Pro Takt (alle 30 s aus dem Zeitplan):
  1. Spieltag von heute einmal am Tag selbst laden (bei Fehler später erneut versuchen).
- 2. ``analyse_minuten_vor_anpfiff`` vor Anpfiff (Standard 45) die Analyse starten – dann sind die
-    offiziellen Aufstellungen da; die App nutzt dabei den Kaltstart-Ablauf (Runde 1+4, Runde 2+3).
+ 2. ``analyse_minuten_vor_anpfiff`` vor Anpfiff (Standard 150) die Analyse starten: Runden 1–3 in Ruhe,
+    Runde 4 sobald die offiziellen Aufstellungen da sind (normaler Ablauf, kein Kaltstart mit 6 % Mindest-Edge).
  3. Ist die Analyse fertig: ``einsatz`` (Standard 1 €) auf den Tipp setzen –
       modus "alle":  auf jedes analysierte Spiel, Tipp mit dem größten Edge (bei Grün die Empfehlung),
       modus "gruen": nur bei grüner Ampel.
@@ -88,7 +88,7 @@ class Autopilot:
 
     def _analyse_starten(self, s: dict) -> None:
         bis = zeit.minuten_bis(s["anpfiff"])
-        start = float(self.cfg.e("autopilot.analyse_minuten_vor_anpfiff", 45))
+        start = float(self.cfg.e("autopilot.analyse_minuten_vor_anpfiff", 150))
         min_vor = self.cfg.f("wettfenster.min_minuten_vor_anpfiff")
         if not s["ausgewaehlt"] or not (min_vor + 5 < bis <= start):
             return

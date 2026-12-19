@@ -111,6 +111,8 @@ def logbuch(db: DB, *, von: str | None = None, bis: str | None = None) -> list[d
             "modell": (bd.get("modell") or {}).get("p"),
             "fair": bd.get("fair"),
             "prognose": bd.get("prognose") or tipps.prognose(bd),
+            "bester_tipp": bd.get("empfehlung") or bd.get("bester_tipp"),
+            "bester_quote": ((bd.get("tipico") or {}).get("quoten") or {}).get(bd.get("empfehlung") or bd.get("bester_tipp") or ""),
         })
     return eintraege
 
@@ -279,7 +281,120 @@ def auswertung(db: DB, cfg: Konfig, *, von: str | None = None, bis: str | None =
         "weitere_maerkte": maerkte_auswertung(eintraege, float(cfg.f("regeln.min_edge"))),
         "ki_laufzeit": ki_laufzeit(db, von=von, bis=bis),
         "zeitpunkt": bester_zeitpunkt(db, eintraege),
+        "probelauf": probelauf_wertung(db, von=von, bis=bis),
+        "ampel_pruefung": ampel_pruefung(eintraege),
     }
+
+
+# -- Papier-Wertung -------------------------------------------------------------------------------
+def _papiergruppe(name: str, zeilen: list[dict]) -> dict:
+    """Kennzahlen je 1 € Einsatz: Treffer, Gewinn, Rendite und CLV gegen die faire Schlussquote."""
+    abg = [z for z in zeilen if z.get("gewonnen") is not None and z.get("quote")]
+    gewinn = sum((z["quote"] - 1) if z["gewonnen"] else -1.0 for z in abg)
+    clvs = [z["clv"] for z in zeilen if z.get("clv") is not None]
+    return {"name": name, "anzahl": len(zeilen), "abgerechnet": len(abg),
+            "treffer": sum(1 for z in abg if z["gewonnen"]),
+            "trefferquote": (sum(1 for z in abg if z["gewonnen"]) / len(abg)) if abg else None,
+            "gewinn_1e": round(gewinn, 2), "rendite": (gewinn / len(abg)) if abg else None,
+            "clv": R.mittel(clvs), "clv_n": len(clvs)}
+
+
+def _clv(quote: float | None, tipp: str, s: dict) -> float | None:
+    if not quote or s.get("schluss_q1") is None:
+        return None
+    try:
+        fair = R.faire_wahrscheinlichkeiten({"1": s["schluss_q1"], "X": s["schluss_qx"], "2": s["schluss_q2"]})
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    return R.clv(quote, 1 / fair[tipp])
+
+
+def probelauf_wertung(db: DB, *, von: str | None = None, bis: str | None = None) -> dict:
+    """Alle Probelauf-Tipps werten – auch die, die nie auf den Wettschein kamen (Tipico abgemeldet,
+    unbekannter Dialog …). Quote = beim Setzen gelesene Tipico-Quote, sonst die letzte Tipico-Quote vor dem
+    Tipp. Je Spiel zählt der erste Tipp. Nur Papier: kein echtes Geld, keine Wirkung auf die Limits."""
+    sql = ("SELECT w.*, s.ergebnis AS spiel_ergebnis, s.liga, s.heim, s.auswaerts, s.datum, s.anpfiff, s.schluss_q1, s.schluss_qx, "
+           "s.schluss_q2 FROM wetten w JOIN spiele s ON s.id = w.spiel_id WHERE w.probelauf = 1 "
+           "AND w.status NOT IN ('entwurf', 'verworfen')")
+    params: list = []
+    if von:
+        sql += " AND s.datum >= ?"
+        params.append(von)
+    if bis:
+        sql += " AND s.datum <= ?"
+        params.append(bis)
+    zeilen, gesehen = [], set()
+    for w in db.alle(sql + " ORDER BY w.id", params):
+        if w["spiel_id"] in gesehen or w["tipp"] not in R.AUSGAENGE:
+            continue
+        gesehen.add(w["spiel_id"])
+        spalte = {"1": "q1", "X": "qx", "2": "q2"}[w["tipp"]]
+        quote = w["quote_gelesen"]
+        if not quote:
+            q = (db.eine("SELECT * FROM quoten WHERE spiel_id=? AND art='tipico' AND zeit <= ? ORDER BY zeit DESC LIMIT 1",
+                         (w["spiel_id"], w["erstellt"]))
+                 or db.eine("SELECT * FROM quoten WHERE spiel_id=? AND art='tipico' ORDER BY zeit DESC LIMIT 1",
+                            (w["spiel_id"],)))
+            quote = q[spalte] if q else None
+        b = db.eine("SELECT ampel, code FROM bewertungen WHERE spiel_id=? AND zeit <= ? ORDER BY id DESC LIMIT 1",
+                    (w["spiel_id"], w["erstellt"]))
+        ampel = (b or {}).get("ampel") or "?"
+        zeilen.append({
+            "spiel_id": w["spiel_id"], "datum": w["datum"], "liga": w["liga"],
+            "paarung": f"{w['heim']} – {w['auswaerts']}", "tipp": w["tipp"], "quote": float(quote) if quote else None,
+            "ampel": ampel, "code": (b or {}).get("code"),
+            "auf_wettschein": w["status"] == "probelauf_ok", "grund": w["grund"],
+            "ergebnis": w["spiel_ergebnis"],
+            "gewonnen": (w["tipp"] == w["spiel_ergebnis"]) if w["spiel_ergebnis"] else None,
+            "clv": _clv(float(quote) if quote else None, w["tipp"], w),
+        })
+
+    def nach(schluessel, namen=None):
+        gruppen: dict[str, list[dict]] = {}
+        for z in zeilen:
+            gruppen.setdefault(schluessel(z), []).append(z)
+        reihe = namen or sorted(gruppen)
+        return [_papiergruppe(n, gruppen[n]) for n in reihe if n in gruppen]
+
+    ampel_name = {"gruen": "Grün", "gelb": "Gelb", "rot": "Rot"}
+    return {
+        "gesamt": _papiergruppe("Alle Probelauf-Tipps", zeilen),
+        "tipp": nach(lambda z: {"1": "Heimsieg (1)", "X": "Unentschieden (X)", "2": "Auswärtssieg (2)"}[z["tipp"]],
+                     ["Heimsieg (1)", "Unentschieden (X)", "Auswärtssieg (2)"]),
+        "ampel": nach(lambda z: ampel_name.get(z["ampel"], z["ampel"]) + (f" ({z['code']})" if z["code"] else "")),
+        "liga": nach(lambda z: z["liga"]),
+        "wettschein": nach(lambda z: "auf dem Wettschein geprüft" if z["auf_wettschein"] else "nicht auf den Wettschein gekommen",
+                           ["auf dem Wettschein geprüft", "nicht auf den Wettschein gekommen"]),
+        "letzte": list(reversed(zeilen))[:12],
+    }
+
+
+def ampel_pruefung(eintraege: list[dict]) -> dict:
+    """Wären die gebremsten Tipps gut gewesen? Je Spiel der beste Tipp (bei Grün die Empfehlung) zur
+    Tipico-Quote der letzten Bewertung – getrennt nach Ampel, nach der Regel, die Rot auslöste, und nach dem
+    Veto eines Analysten (Regel R). Gute Bremsen: Rot schneidet schlechter ab als Grün."""
+    zeilen = []
+    for e in eintraege:
+        if not e.get("ergebnis") or not e.get("bester_tipp") or not e.get("bester_quote") or not e.get("ampel"):
+            continue
+        veto = None
+        if e.get("code") == "R" and "nicht über fair:" in (e.get("grund") or ""):
+            namen = [n.strip() for n in e["grund"].split("nicht über fair:", 1)[1].split(",") if n.strip()]
+            veto = "beide" if len(namen) > 1 else (namen[0] if namen else None)
+        sq = (e.get("schluss") or {}).get("fair")
+        zeilen.append({"ampel": e["ampel"], "code": e.get("code"), "veto": veto,
+                       "quote": float(e["bester_quote"]), "gewonnen": e["bester_tipp"] == e["ergebnis"],
+                       "clv": R.clv(float(e["bester_quote"]), 1 / sq[e["bester_tipp"]]) if sq else None})
+    ampel_name = {"gruen": "Grün (Empfehlung)", "gelb": "Gelb (offen)", "rot": "Rot (gebremst)"}
+    je_ampel = [_papiergruppe(ampel_name[a], [z for z in zeilen if z["ampel"] == a])
+                for a in ("gruen", "gelb", "rot") if any(z["ampel"] == a for z in zeilen)]
+    from .ampel import REGEL_TEXT
+    je_regel = [{**_papiergruppe(f"Regel {c}", [z for z in zeilen if z["ampel"] == "rot" and z["code"] == c]),
+                 "code": c, "text": REGEL_TEXT.get(c, "")}
+                for c in REGEL_TEXT if any(z["ampel"] == "rot" and z["code"] == c for z in zeilen)]
+    je_veto = [_papiergruppe(f"Veto {v}" if v != "beide" else "Veto beider Analysten", [z for z in zeilen if z["veto"] == v])
+               for v in ("Claude", "Gemini", "beide") if any(z["veto"] == v for z in zeilen)]
+    return {"spiele": len(zeilen), "ampel": je_ampel, "regeln": je_regel, "vetos": je_veto}
 
 
 ZEITFENSTER = ((72, None, "über 72 h"), (48, 72, "48–72 h"), (24, 48, "24–48 h"), (6, 24, "6–24 h"), (1, 6, "1–6 h"), (0, 1, "unter 1 h"))

@@ -16,6 +16,7 @@ Daraus: 1X2, Über/Unter 2,5 Tore, beide Teams treffen, wahrscheinlichster Endst
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from typing import Any, Mapping
 
 MAX_TORE = 10
@@ -198,6 +199,73 @@ def handicap(lam_heim: float, lam_gast: float, linie: float, quote_heim: float |
                 "faire_quote": round(1 + verl / gew, 2) if gew > 0 else None}
 
     return {"linie": linie, "heim": seite(1, quote_heim), "gast": seite(-1, quote_gast)}
+
+
+def markt_tore(fair: Mapping[str, float] | None, fair_ueber: float | None) -> dict | None:
+    """Erwartete Tore, die zu den Marktquoten passen: Gesamttore aus Über/Unter 2,5, Verteilung auf die
+    Teams aus der fairen 1X2-Wahrscheinlichkeit (P(1) − P(2)). Beides wird im Dixon-Coles-Modell getroffen.
+
+    Hintergrund: Im Historischen Check (3 Spielzeiten, 5 Ligen) sagt der Markt Über/Unter besser voraus als
+    das eigene Tormodell – also ist der Markt die Grundlage, das Modell nur eine kleine Korrektur."""
+    if not fair or fair_ueber is None:
+        return None
+    try:
+        ziel_d = round(float(fair["1"]) - float(fair["2"]), 4)
+        ziel_o = round(float(fair_ueber), 4)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (0.02 < ziel_o < 0.98):
+        return None
+    erg = _markt_tore(ziel_d, ziel_o)
+    return dict(erg) if erg else None
+
+
+@lru_cache(maxsize=2048)
+def _markt_tore(ziel_d: float, ziel_o: float) -> dict:
+
+    def kennzahlen(lh: float, lg: float) -> tuple[float, float]:
+        m = _matrix(lh, lg)
+        p1 = sum(v for (i, j), v in m.items() if i > j)
+        p2 = sum(v for (i, j), v in m.items() if i < j)
+        ue = sum(v for (i, j), v in m.items() if i + j >= 3)
+        return p1 - p2, ue
+
+    def anteil_fuer(gesamt: float) -> float:
+        lo, hi = 0.03, 0.97
+        for _ in range(30):
+            mitte = (lo + hi) / 2
+            d, _ = kennzahlen(gesamt * mitte, gesamt * (1 - mitte))
+            lo, hi = (mitte, hi) if d < ziel_d else (lo, mitte)
+        return (lo + hi) / 2
+
+    lo, hi = 0.4, 7.0
+    s = 0.5
+    for _ in range(30):
+        mitte = (lo + hi) / 2
+        s = anteil_fuer(mitte)
+        _, ue = kennzahlen(mitte * s, mitte * (1 - s))
+        lo, hi = (mitte, hi) if ue < ziel_o else (lo, mitte)
+    gesamt = (lo + hi) / 2
+    s = anteil_fuer(gesamt)
+    return {"heim": round(gesamt * s, 3), "gast": round(gesamt * (1 - s), 3), "gesamt": round(gesamt, 2)}
+
+
+def torerwartung(modell_tore: Mapping[str, Any] | None, fair: Mapping[str, float] | None,
+                 fair_ueber: float | None, modell_anteil: float = 0.1) -> dict | None:
+    """Erwartete Tore für Über/Unter, beide treffen, Handicap und Endstand: Markt als Grundlage,
+    ``modell_anteil`` vom Statistikmodell. Ohne Marktquote für Über/Unter: nur das Modell."""
+    markt = markt_tore(fair, fair_ueber)
+    hat_modell = bool(modell_tore and modell_tore.get("heim") and modell_tore.get("gast"))
+    if not markt:
+        if not hat_modell:
+            return None
+        return {"heim": float(modell_tore["heim"]), "gast": float(modell_tore["gast"]), "basis": "Statistikmodell",
+                "markt": None}
+    w = max(0.0, min(1.0, float(modell_anteil))) if hat_modell else 0.0
+    lh = (1 - w) * markt["heim"] + w * (float(modell_tore["heim"]) if hat_modell else 0.0)
+    lg = (1 - w) * markt["gast"] + w * (float(modell_tore["gast"]) if hat_modell else 0.0)
+    basis = "Marktquoten" + (f" mit {round(w * 100)} % Statistikmodell" if w else "")
+    return {"heim": round(lh, 3), "gast": round(lg, 3), "basis": basis, "markt": markt}
 
 
 def mit_elo(m: Mapping[str, Any] | None, e: Mapping[str, Any] | None) -> dict | None:

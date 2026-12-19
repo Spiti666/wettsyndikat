@@ -20,6 +20,12 @@ regeln:
   max_streuung: 8.0            # [MAX_STREUUNG] in Prozentpunkten
   quote_min: 1.60              # [QUOTENBEREICH] untere Grenze
   quote_max: 5.00              # [QUOTENBEREICH] obere Grenze
+  # Regel U und Dämpfung (seit 19.12.2026): KI-Abweichungen vom Markt bei X und Außenseitern nur zur Hälfte
+  max_edge: 0.15               # Edge darüber gilt als Fehleinschätzung (Regel U)
+  remis_daempfung: 0.5         # Unentschieden: Anteil der KI-Abweichung vom fairen Markt, der zählt (1 = keine Dämpfung)
+  aussenseiter_ab: 4.0         # Außenseiter ab dieser Tipico-Quote …
+  aussenseiter_daempfung: 0.5  # … nur dieser Anteil der Abweichung
+  remis_modell_pflicht: true   # Unentschieden nur grün, wenn Statistikmodell und Elo es über fair sehen (Regel U)
   # Datenblock-Prüfung (Abschnitt 5.5)
   max_pp_pro_grund: 6.0        # keine Anpassung über 6 Prozentpunkte
   max_pp_vom_markt: 15.0       # kein Ausgang mehr als 15 Prozentpunkte vom fairen Markt (eigene Einschätzung erlaubt)
@@ -37,7 +43,7 @@ wettfenster:
 
 ablauf:
   kaltstart_minuten: 90          # weniger als 90 Minuten bis Anpfiff = Kaltstart
-  aufstellung_pruefen_ab_min: 45 # ab 45 Minuten vor Anpfiff …
+  aufstellung_pruefen_ab_min: 75 # ab 75 Minuten vor Anpfiff … (Startelfen kommen meist 60–75 Min. vorher)
   aufstellung_intervall_min: 3   # … alle 3 Minuten offizielle Startelfen prüfen
   max_parallele_spiele: 2        # bis zu vier parallele Modellaufträge
   runden_timeout_sek: 360        # 6 Minuten pro Runde und Modell
@@ -65,6 +71,7 @@ tipps:
 
 # Statistikmodell der App (Tormodell aus Tabelle und xG, dazu Elo über mehrere Spielzeiten)
 modell:
+  tore_modell_anteil: 0.1        # Torerwartung: Anteil Statistikmodell, Rest aus den Marktquoten (Historischer Check: Markt am besten)
   elo_anteil: 0.5                # Elo-Anteil im Statistikmodell; am Saisonanfang automatisch höher (Historischer Check: 0,5 am besten)
 
 # Zusatzdaten für das Datenpaket und die tägliche Pflege (alles nur lesen)
@@ -84,6 +91,12 @@ fruehquoten:
   hintergrund: true              # Tabs im Hintergrund öffnen (kommen nicht nach vorn)
   alarm_pp: 4.0                  # Markierung ab dieser Bewegung der fairen Wahrscheinlichkeit (Prozentpunkte)
 
+# Tipico-Anmeldung kurz vor dem Setzen prüfen (je Anstoßzeit einmal). Abgelaufene Sitzungen nimmt die App
+# über „Anmelden“ im Wettsyndikat-Chrome wieder auf (vorbereitung.tipico_anmeldung) – nie mit Passwort.
+tipico_login:
+  aktiv: true
+  minuten_vor_wette: 10          # so viele Minuten bevor die App für ein Spiel frühestens setzt
+
 # Tagesprogramm bis zur manuellen Bestätigung. Erteilt niemals einen Wettauftrag.
 vorbereitung:
   aktiv: true
@@ -95,7 +108,7 @@ autopilot:
   aktiv: true                    # einschalten in der Oberfläche (Einstellungen → Autopilot)
   modus: alle                    # alle = auf jedes analysierte Spiel den besten Tipp | gruen = nur grüne Ampel
   einsatz: 1.00                  # Einsatz je automatischer Wette (höchstens grenzen.max_einsatz)
-  analyse_minuten_vor_anpfiff: 45  # Startzeitpunkt der Analyse im Autopilot
+  analyse_minuten_vor_anpfiff: 150 # Analyse 2,5 h vorher starten: Runden 1–3 ohne Hast, Runde 4 mit den Startelfen (kein Kaltstart)
   mindestquote_toleranz: 0.02    # Mindestquote = Tipico-Quote nach der Analyse minus 2 %
 
 # NOT-AUS: stoppt sofort alles (Analysen, Wetten, Zeitpläne, App-Tabs). Zusätzlich:
