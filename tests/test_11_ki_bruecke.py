@@ -66,7 +66,10 @@ class FakeBruecke:
                         "modell": m, "runde": 1, "spiel": "Schalke 04 – Borussia Dortmund",
                         "p_heim": 45.4, "p_unentschieden": 28.1, "p_auswaerts": 26.5, "anpassungen": [],
                         "sicherheit": "mittel", "gegenargument": "Form kann täuschen.", "tendenz": "keine"}}
-                await ws.send(json.dumps({"id": body["id"], "ok": True, "data": data, "ms": 5, "cost": None}))
+                if body["provider"] == "gemini":       # Gemini: kein Denktext, nur die entstehende Antwort
+                    await ws.send(json.dumps({"id": body["id"], "antwort": '{"begruendung": "Markt ist'}))
+                await ws.send(json.dumps({"id": body["id"], "ok": True, "data": data, "ms": 7200, "cost": None,
+                                          "usage": {"thinking_tokens": 1840}}))
         except Exception:  # noqa: BLE001 – Verbindung vom Client geschlossen
             self.abgebrochen.set()
 
@@ -102,7 +105,9 @@ async def test_analyse_wird_zum_gueltigen_datenblock(cfg, db, fake):
     assert req["model"] == "gemini-4-neon" and req["effort"] == "high" and req["timeout_ms"] == 60000
     assert "unabhängiger Analyst" in req["system"] and "begruendung" in req["prompt"]
     assert "fallback_model" not in req
-    assert DENKEN[("1001", "Gemini")]["text"].endswith("keine Abweichung") and DENKEN[("1001", "Gemini")]["fertig"]
+    d = DENKEN[("1001", "Gemini")]
+    assert d["fertig"] and d["art"] == "antwort" and d["text"].startswith('{"begruendung"')
+    assert d["denk_tokens"] == 1840 and d["dauer_s"] == 7
 
 
 async def test_kritik_runde_und_verlauf(cfg, db, fake):

@@ -149,6 +149,8 @@ Die App wurde im Hintergrund neu gestartet. Chrome, KI-Brücke und Zeitplan wurd
 9. **Torerwartung aus Marktquoten** (`modell.markt_tore`, `modell.torerwartung`): Gesamttore aus Über/Unter, Verteilung aus 1X2; Statistikmodell 10 % (`modell.tore_modell_anteil`). Historischer Check: reiner Markt in allen fünf Ligen am besten (z. B. 1. Bundesliga Brier 0,2221 gegen 0,2379 Modell).
 10. **Nachbetrachtung** (`nachbetrachtung.py`): ohne KI aus Runden und Endstand; im Spieldetail und als Rückblick (letzte zwei Spiele je Team) im Datenpaket.
 
+Live-Denken bei Gemini (Nachtrag): Die Antigravity-CLI gibt den Denktext nicht heraus, nur am Ende die Zahl der Denk-Tokens (geprüft: 102 Denk-Tokens bei „17 mal 23“, kein Denktext im Datenstrom, keine Option dafür). Die Brücke reicht deshalb die entstehende Antwort weiter (`antwort`-Meldungen, abwärtskompatibel, Protokoll-Version bleibt 2), dazu Dauer und Denk-Tokens. Die Oberfläche zeigt bei Gemini „denkt … (seit 40 s)“, dann die Begründung aus der entstehenden Antwort und am Ende „fertig nach 15 s · 1.310 Denk-Tokens“. Live mit einer zweiten Brücke auf Port 8799 geprüft.
+
 Dazu behoben: Ein veralteter Seitenaufbau (z. B. „Ausführung“) konnte nach einem schnellen Ansichtswechsel die neue Seite überschreiben (`render`, Auswertung, Logbuch) – der Oberflächentest schlug deshalb zeitweise fehl, auch ohne diese Änderungen. Cache-Version `v=1222`, neue Tests `tests/test_23_zehn_ideen.py` (20 Tests).
 
 ## 5. Für die Übernahme im Betrieb

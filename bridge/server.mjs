@@ -66,18 +66,21 @@ function withTimeout(req, outer) {
   return { abort, clear: () => { clearTimeout(timer); outer.removeEventListener("abort", onOuter); } };
 }
 
-async function runTask(req, onThink, outer) {
-  if (req.provider === "gemini") return runGeminiTask(req, onThink, outer);
+async function runTask(req, onThink, outer, onAnswer = () => {}) {
+  if (req.provider === "gemini") return runGeminiTask(req, onThink, outer, onAnswer);
   return runClaudeTask(req, onThink, outer);
 }
 
-async function runGeminiTask(req, onThink, outer) {
+async function runGeminiTask(req, onThink, outer, onAnswer) {
   const { abort, clear } = withTimeout(req, outer);
   const t0 = Date.now();
   const think = thinkingSender(onThink);
+  const answer = thinkingSender(onAnswer);          // entstehende Antwort, gleich gedrosselt
   try {
-    const out = await runGemini(req, jsonSchemas[req.task], (delta) => think.add(delta), abort.signal);
+    const out = await runGemini(req, jsonSchemas[req.task], (delta) => think.add(delta), abort.signal,
+                                (delta) => answer.add(delta));
     think.done();
+    answer.done();
     return { data: checked(req.task, out.data), ms: Date.now() - t0, cost: null, usage: out.usage ?? null };
   } finally {
     clear();
@@ -179,7 +182,9 @@ wss.on("connection", (ws, req) => {
       const msg = request.parse(body);
       const out = await runTask(msg, (thinking) => {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ id, thinking }));
-      }, outer.signal);
+      }, outer.signal, (antwort) => {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ id, antwort }));
+      });
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ id, ok: true, ...out }));
     } catch (e) {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ id, ok: false, error: String(e?.message || e) }));

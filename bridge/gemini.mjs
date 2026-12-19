@@ -69,8 +69,10 @@ function thinkingOf(su) {
   return "";
 }
 
-/** Eine Aufgabe an Gemini. Liefert { data, usage, tools } mit der geparsten JSON-Antwort. */
-export async function runGemini({ system, prompt, model, effort }, schema, onThink, signal) {
+/** Eine Aufgabe an Gemini. Liefert { data, usage, tools } mit der geparsten JSON-Antwort.
+ *  Die Antigravity-CLI gibt den Denktext NICHT heraus (nur die Zahl der Denk-Tokens am Ende) –
+ *  `onAnswer` bekommt deshalb die entstehende Antwort Stück für Stück, damit die Oberfläche etwas zeigen kann. */
+export async function runGemini({ system, prompt, model, effort }, schema, onThink, signal, onAnswer = () => {}) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "wettsyndikat-gemini-"));
   const schemaFile = path.join(os.tmpdir(), `wettsyndikat-gemini-schema-${path.basename(work)}.json`);
   const clean = { ...schema };
@@ -110,6 +112,9 @@ export async function runGemini({ system, prompt, model, effort }, schema, onThi
           if (t) {
             onThink((su.step_index !== lastStep && lastStep >= 0 ? "\n\n" : "") + t);
             lastStep = su.step_index;
+          }
+          if (su.step_type === "agent_response" && typeof su.text_delta === "string" && su.text_delta) {
+            onAnswer(su.text_delta);
           }
           if (/tool/i.test(su.step_type || "")) {
             tools += 1;

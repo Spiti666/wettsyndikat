@@ -56,21 +56,31 @@ class LokalAdapter(Analyst):
         return ("BISHERIGER VERLAUF DIESES SPIELS (deine eigenen früheren Runden):\n\n" + "\n\n".join(teile)
                 + "\n\n=== NEUER AUFTRAG ===\n")
 
-    def _denken(self, text: str) -> None:
-        DENKEN[(self.spiel_id, self.modell)] = {"text": text[-6000:], "zeit": time.time(), "fertig": False}
+    def _denken(self, text: str, art: str = "denken") -> None:
+        alt = DENKEN.get((self.spiel_id, self.modell)) or {}
+        DENKEN[(self.spiel_id, self.modell)] = {**alt, "text": text[-6000:], "art": art, "zeit": time.time(),
+                                                "fertig": False}
+
+    def _fertig(self, info: dict) -> None:
+        """Dauer und Denk-Tokens (Gemini meldet sie am Ende, den Denktext selbst gibt die CLI nicht heraus)."""
+        eintrag = DENKEN.setdefault((self.spiel_id, self.modell), {"text": "", "zeit": time.time()})
+        usage = info.get("usage") or {}
+        eintrag["dauer_s"] = round((info.get("ms") or 0) / 1000) or None
+        eintrag["denk_tokens"] = usage.get("thinking_tokens")
 
     async def senden(self, text: str, timeout_s: float, *, datenblock_erwartet: bool = True) -> str:
         self.notaus.pruefen()
         task = "analyse" if datenblock_erwartet else "kritik"
         prompt = self._verlauf() + text + (f"\n\n{FORMAT_HINWEIS}" if task == "analyse" else "")
         system = self.cfg.prompt("system").strip()
-        DENKEN[(self.spiel_id, self.modell)] = {"text": "", "zeit": time.time(), "fertig": False}
+        DENKEN[(self.spiel_id, self.modell)] = {"text": "", "art": None, "zeit": time.time(), "start": time.time(),
+                                                "fertig": False}
         self.db.protokoll(f"ki:{self.modell}", f"Auftrag an {self.modellname_ui} ({task}, {len(prompt)} Zeichen)",
                           spiel_id=self.spiel_id)
         t0 = time.monotonic()
         try:
             data = await self.bruecke.auftrag(self.modell, task, system, prompt, timeout_s=timeout_s,
-                                              on_think=self._denken)
+                                              on_think=self._denken, on_fertig=self._fertig)
         except KIFehler as ex:
             grund = str(ex)
             art = "timeout" if "rechtzeitig" in grund else (

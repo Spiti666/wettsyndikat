@@ -136,8 +136,12 @@ class Bruecke:
         return str(self.cfg.e(f"ki.{modell}.modell")), str(self.cfg.e(f"ki.{modell}.effort", "medium"))
 
     async def auftrag(self, modell: str, task: str, system: str, prompt: str, *, timeout_s: float,
-                      on_think: Callable[[str], None] | None = None) -> dict:
-        """Ein Auftrag an Claude oder Gemini. Liefert das schema-geprüfte JSON (dict)."""
+                      on_think: Callable[..., None] | None = None,
+                      on_fertig: Callable[[dict], None] | None = None) -> dict:
+        """Ein Auftrag an Claude oder Gemini. Liefert das schema-geprüfte JSON (dict).
+
+        ``on_think(text, art)``: laufender Text – art „denken“ (Claude: Denk-Kurzfassung) oder „antwort“
+        (Gemini gibt keinen Denktext heraus, nur die entstehende Antwort). ``on_fertig``: Dauer und Verbrauch."""
         if modell not in ANBIETER:
             raise KIFehler(f"Unbekannter Analyst: {modell}")
         await self.starten()
@@ -156,7 +160,11 @@ class Bruecke:
                     teil = json.loads(await asyncio.wait_for(ws.recv(), timeout=rest))
                     if "thinking" in teil and "ok" not in teil:
                         if on_think:
-                            on_think(teil["thinking"])
+                            on_think(teil["thinking"], "denken")
+                        continue
+                    if "antwort" in teil and "ok" not in teil:
+                        if on_think:
+                            on_think(teil["antwort"], "antwort")
                         continue
                     break
         except asyncio.TimeoutError as ex:
@@ -169,6 +177,11 @@ class Bruecke:
             raise KIFehler(f"KI-Brücke nicht erreichbar: {ex}") from ex
         if not teil.get("ok"):
             raise KIFehler(teil.get("error") or "unbekannter Fehler")
+        if on_fertig:
+            try:
+                on_fertig({"ms": teil.get("ms"), "usage": teil.get("usage") or {}})
+            except Exception:  # noqa: BLE001 – nur Anzeige
+                pass
         return teil["data"]
 
 

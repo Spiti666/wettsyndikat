@@ -202,7 +202,9 @@ class App:
     def denken(self, spiel_id: str) -> dict:
         """Live-Denktext der Analysten für ein Spiel."""
         import time as _t
-        return {m: {**DENKEN[(spiel_id, m)], "alter_s": round(_t.time() - DENKEN[(spiel_id, m)]["zeit"])}
+        jetzt = _t.time()
+        return {m: {**DENKEN[(spiel_id, m)], "alter_s": round(jetzt - DENKEN[(spiel_id, m)]["zeit"]),
+                    "seit_s": round(jetzt - DENKEN[(spiel_id, m)]["start"]) if DENKEN[(spiel_id, m)].get("start") else None}
                 for m in MODELLE if (spiel_id, m) in DENKEN}
 
     async def login_pruefen(self) -> dict:

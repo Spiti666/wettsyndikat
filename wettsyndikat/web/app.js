@@ -746,8 +746,9 @@ async function renderSpiel(id, still) {
       ${s.hinweis && s.analyse_status !== "warte_aufstellung" ? `<div class="klein leise">${esc(s.hinweis)}</div>` : ""}</div>
     ${startelfen(r.daten)}
     ${Object.keys(dk).length ? `<div class="karte abstand"><h2>Live-Denken der Analysten</h2><div class="raster">${MODELLE.filter((m) => dk[m]).map((m) =>
-      `<div><div class="zeile zwischen"><strong>${m}</strong><span class="klein ${dk[m].fertig ? "leise" : "ok"}">${dk[m].fertig ? "fertig · vor " + dauer(dk[m].alter_s / 60) : "denkt …"}</span></div>
-       <pre class="chat denken">${esc(dk[m].text || "(noch kein Denktext – nicht jedes Modell streamt ihn)")}</pre></div>`).join("")}</div></div>` : ""}
+      `<div><div class="zeile zwischen"><strong>${m}</strong><span class="klein ${dk[m].fertig ? "leise" : "ok"}">${denkStatus(dk[m])}</span></div>
+       ${dk[m].art === "antwort" || (m === "Gemini" && !dk[m].text) ? `<div class="klein leise">Gemini gibt seinen Denktext nicht heraus – hier steht die Begründung, während sie entsteht.</div>` : ""}
+       <pre class="chat denken">${esc(denkText(dk[m]))}</pre></div>`).join("")}</div></div>` : ""}
     <div class="raster abstand">
       <div class="karte"><h2>Quoten</h2><table class="quotentabelle">
         <thead><tr><th></th><th class="zahl">1</th><th class="zahl">X</th><th class="zahl">2</th><th>Stand</th></tr></thead>
@@ -808,6 +809,22 @@ async function renderSpiel(id, still) {
     const r2 = await aktion("POST", `/api/spiel/${s.id}/ergebnis`, { tore_heim: parseInt($("#e-h").value, 10), tore_auswaerts: parseInt($("#e-a").value, 10) }, "Ergebnis gespeichert");
     if (r2.ok) render(true);
   };
+}
+
+// Live-Denken: Claude schickt eine Denk-Kurzfassung, Gemini (Antigravity-CLI) nur die entstehende Antwort
+function denkStatus(d) {
+  const tok = d.denk_tokens ? ` · ${d.denk_tokens.toLocaleString("de-DE")} Denk-Tokens` : "";
+  if (d.fertig) return `fertig${d.dauer_s ? " nach " + d.dauer_s + " s" : ""}${tok} · vor ${dauer(d.alter_s / 60)}`;
+  const seit = d.seit_s != null ? ` (seit ${d.seit_s} s)` : "";
+  return (d.art === "antwort" ? "schreibt die Antwort …" : "denkt …") + seit;
+}
+function denkText(d) {
+  const t = d.text || "";
+  if (d.art !== "antwort") return t || (d.fertig ? "(kein Denktext übermittelt)" : "(noch kein Denktext)");
+  // Die Antwort ist JSON: die Begründung herausziehen, auch wenn sie noch nicht fertig ist
+  const m = t.match(/"(begruendung|kritik)"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  if (!m) return t;
+  return m[2].replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\") + (t.includes('"datenblock"') ? (d.fertig ? "\n\n(dazu der Datenblock mit den Zahlen)" : "\n\n(Datenblock folgt …)") : "");
 }
 
 // Nachbetrachtung (nach Abpfiff) und Rückblick auf frühere Analysen der Teams
