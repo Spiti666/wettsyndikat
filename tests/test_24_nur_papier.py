@@ -35,6 +35,19 @@ async def test_autopilot_schreibt_nur_papier_tipp(papier, db):
     assert db.wert("SELECT COUNT(*) FROM wetten WHERE spiel_id='1'") == 1
 
 
+async def test_papier_tipp_ist_der_prognose_tipp(papier, db):
+    """Nicht der Außenseiter mit dem größten Edge, sondern der wahrscheinlichste Ausgang (Wunsch des Nutzers)."""
+    spiel_anlegen(db, sid="1", minuten=30)
+    # Analysten sehen Heimsieg klar vorn, Tipico zahlt den Außenseiter so hoch, dass dort der Edge am größten ist
+    fertig_bewertet(db, "1", tipico={"1": 1.6, "X": 4.0, "2": 9.0})
+    from wettsyndikat import ampel
+    bew = ampel.bewerte(db, papier.cfg, "1")
+    assert bew["prognose"]["tipp"] == "1" and bew["bester_tipp"] != "1"
+    await papier.autopilot.takt()
+    w = db.eine("SELECT * FROM wetten WHERE spiel_id='1'")
+    assert w["tipp"] == "1" and w["quote_gelesen"] == 1.6
+
+
 async def test_papier_tipp_zaehlt_in_der_auswertung(papier, db):
     spiel_anlegen(db, sid="1", minuten=30)
     fertig_bewertet(db, "1")

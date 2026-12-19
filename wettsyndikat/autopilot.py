@@ -9,8 +9,9 @@ Pro Takt (alle 30 s aus dem Zeitplan):
       modus "gruen": nur bei grüner Ampel.
     Mindestquote = aktuelle Tipico-Quote abzüglich ``mindestquote_toleranz``.
 
-Ist ``tipico_ausfuehrung`` aus, wird nichts an Tipico gegeben: Der Tipp landet als Papier-Tipp (Status
-„papier“) mit der aktuellen Tipico-Quote in der Datenbank und zählt in der Auswertung.
+Ist ``tipico_ausfuehrung`` aus, wird nichts an Tipico gegeben: Der Prognose-Tipp (wahrscheinlichster Ausgang;
+im Modus „gruen“ die Empfehlung) landet als Papier-Tipp (Status „papier“) mit der aktuellen Tipico-Quote in der
+Datenbank und zählt in der Auswertung.
 
 Gesetzt wird über denselben Weg wie von Hand (Bestätigung + Tipico-Ausführung): alle harten Sperren aus
 Abschnitt 7.1 gelten unverändert (Maximaleinsatz, Tageseinsatz, Verlustlimits, eine Wette pro Spiel,
@@ -118,7 +119,12 @@ class Autopilot:
             self._merke(sid)
             self._log(f"Keine Wette auf {paarung}: Ampel {bew.get('ampel')} ({bew.get('grund')})", spiel_id=sid)
             return
+        papier = self.cfg.e("tipico_ausfuehrung", True) is False
         tipp = bew.get("empfehlung") or bew.get("bester_tipp")
+        if papier and modus != "gruen":
+            # Nur Papier: der Prognose-Tipp (wahrscheinlichster Ausgang) – so misst die Auswertung, wie die
+            # vorhergesagten Tipps ausgehen, statt Außenseiter mit dem größten (oft unplausiblen) Edge
+            tipp = (bew.get("prognose") or {}).get("tipp") or tipp
         quoten = (bew.get("tipico") or {}).get("quoten") or {}
         if not tipp or not quoten.get(tipp):
             self._merke(sid)
@@ -135,7 +141,7 @@ class Autopilot:
         probelauf = bool(self.cfg.e("probelauf"))
         uebersteuert = 1 if bew.get("ampel") != "gruen" else 0
         edge = bew.get("edge", {}).get(tipp) if bew.get("edge") else None
-        if self.cfg.e("tipico_ausfuehrung", True) is False:
+        if papier:
             # Nur Papier: Tipp mit der aktuellen Tipico-Quote festhalten, Tipico wird nicht geöffnet
             self.db.ausfuehren(
                 "INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, mindestquote_empfohlen, zeitpunkt, uebersteuert,"
