@@ -1257,9 +1257,10 @@ async function renderAusfuehrung() {
         · Wett-ID ${esc(w.wett_id || "–")} · ${w.zeit_platziert ? "platziert " + uhr(w.zeit_platziert) : "bestätigt " + uhr(w.bestaetigt_um)}</div>
       ${w.grund ? `<div class="klein ${["nicht_platziert", "unklar"].includes(w.status) ? "nok" : "leise"}">${esc(w.grund)}</div>` : ""}
       ${aktionen}
-      ${(w.screenshot_vor || w.screenshot_nach) ? `<div class="screens">
-        ${w.screenshot_vor ? `<a href="/screenshots/${esc(w.screenshot_vor)}" target="_blank"><div class="klein leise">Wettschein vor dem Klick</div><img class="screenshot" src="/screenshots/${esc(w.screenshot_vor)}" loading="lazy"></a>` : ""}
-        ${w.screenshot_nach ? `<a href="/screenshots/${esc(w.screenshot_nach)}" target="_blank"><div class="klein leise">Danach / Bestätigung</div><img class="screenshot" src="/screenshots/${esc(w.screenshot_nach)}" loading="lazy"></a>` : ""}</div>` : ""}
+      ${(w.screenshot_vor || w.screenshot_nach) ? `<div class="klein leise">Screenshots (öffnen sich in neuem Tab):
+        ${w.screenshot_vor ? `<a href="/screenshots/${esc(w.screenshot_vor)}" target="_blank" rel="noopener">Wettschein vor dem Klick</a>` : ""}
+        ${w.screenshot_vor && w.screenshot_nach ? " · " : ""}
+        ${w.screenshot_nach ? `<a href="/screenshots/${esc(w.screenshot_nach)}" target="_blank" rel="noopener">Danach / Abbruch</a>` : ""}</div>` : ""}
     </div>`;
   }).join("");
   $("#inhalt").innerHTML = `<h1>Ausführung</h1>
