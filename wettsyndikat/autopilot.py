@@ -9,6 +9,9 @@ Pro Takt (alle 30 s aus dem Zeitplan):
       modus "gruen": nur bei grüner Ampel.
     Mindestquote = aktuelle Tipico-Quote abzüglich ``mindestquote_toleranz``.
 
+Ist ``tipico_ausfuehrung`` aus, wird nichts an Tipico gegeben: Der Tipp landet als Papier-Tipp (Status
+„papier“) mit der aktuellen Tipico-Quote in der Datenbank und zählt in der Auswertung.
+
 Gesetzt wird über denselben Weg wie von Hand (Bestätigung + Tipico-Ausführung): alle harten Sperren aus
 Abschnitt 7.1 gelten unverändert (Maximaleinsatz, Tageseinsatz, Verlustlimits, eine Wette pro Spiel,
 Anpfiff > 5 Min., Abbruch bei Login-Seite/Captcha/Abweichung). Der Probelauf-Schalter gilt ebenfalls:
@@ -131,6 +134,20 @@ class Autopilot:
         einsatz = float(self.cfg.e("autopilot.einsatz", 1.0))
         probelauf = bool(self.cfg.e("probelauf"))
         uebersteuert = 1 if bew.get("ampel") != "gruen" else 0
+        edge = bew.get("edge", {}).get(tipp) if bew.get("edge") else None
+        if self.cfg.e("tipico_ausfuehrung", True) is False:
+            # Nur Papier: Tipp mit der aktuellen Tipico-Quote festhalten, Tipico wird nicht geöffnet
+            self.db.ausfuehren(
+                "INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, mindestquote_empfohlen, zeitpunkt, uebersteuert,"
+                " status, grund, probelauf, automatisch, quote_gelesen, erstellt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (sid, tipp, einsatz, mindestquote, (bew.get("mindestquoten") or {}).get(tipp), "sofort", uebersteuert,
+                 "papier", "Papier-Tipp – Tipico-Ausführung ausgeschaltet", 1, 1, q, jetzt_utc()),
+            )
+            self._merke(sid)
+            self._log(f"Papier-Tipp {tipp} auf {paarung} (Tipico {q:.2f}, Edge "
+                      f"{'–' if edge is None else f'{edge * 100:.1f} %'}, Ampel {bew.get('ampel')}) – nicht gesetzt",
+                      spiel_id=sid)
+            return
         wid = self.db.ausfuehren(
             "INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, mindestquote_empfohlen, zeitpunkt, uebersteuert,"
             " status, probelauf, automatisch, erstellt) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -138,7 +155,6 @@ class Autopilot:
              "entwurf", 1 if probelauf else 0, 1, jetzt_utc()),
         )
         self._merke(sid)
-        edge = bew.get("edge", {}).get(tipp) if bew.get("edge") else None
         try:
             self.app.bestaetigen([wid], probelauf=probelauf, haken=True)
         except Exception as ex:  # noqa: BLE001 – z. B. harte Sperre (Tageseinsatz, Verlustlimit)

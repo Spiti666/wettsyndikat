@@ -343,7 +343,7 @@ def probelauf_wertung(db: DB, *, von: str | None = None, bis: str | None = None)
             "spiel_id": w["spiel_id"], "datum": w["datum"], "liga": w["liga"],
             "paarung": f"{w['heim']} – {w['auswaerts']}", "tipp": w["tipp"], "quote": float(quote) if quote else None,
             "ampel": ampel, "code": (b or {}).get("code"),
-            "auf_wettschein": w["status"] == "probelauf_ok", "grund": w["grund"],
+            "auf_wettschein": w["status"] == "probelauf_ok", "papier": w["status"] == "papier", "grund": w["grund"],
             "ergebnis": w["spiel_ergebnis"],
             "gewonnen": (w["tipp"] == w["spiel_ergebnis"]) if w["spiel_ergebnis"] else None,
             "clv": _clv(float(quote) if quote else None, w["tipp"], w),
@@ -363,8 +363,9 @@ def probelauf_wertung(db: DB, *, von: str | None = None, bis: str | None = None)
                      ["Heimsieg (1)", "Unentschieden (X)", "Auswärtssieg (2)"]),
         "ampel": nach(lambda z: ampel_name.get(z["ampel"], z["ampel"]) + (f" ({z['code']})" if z["code"] else "")),
         "liga": nach(lambda z: z["liga"]),
-        "wettschein": nach(lambda z: "auf dem Wettschein geprüft" if z["auf_wettschein"] else "nicht auf den Wettschein gekommen",
-                           ["auf dem Wettschein geprüft", "nicht auf den Wettschein gekommen"]),
+        "wettschein": nach(lambda z: "nur Papier (Ausführung aus)" if z["papier"] else (
+                               "auf dem Wettschein geprüft" if z["auf_wettschein"] else "nicht auf den Wettschein gekommen"),
+                           ["nur Papier (Ausführung aus)", "auf dem Wettschein geprüft", "nicht auf den Wettschein gekommen"]),
         "letzte": list(reversed(zeilen))[:12],
     }
 

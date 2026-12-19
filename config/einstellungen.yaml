@@ -56,6 +56,11 @@ ablauf:
   seiten_pause_sek: 2.5          # Pause nach jedem Seitenwechsel bei Tipico (ruhiges Tempo)
   quoten_verlauf_intervall_min: 60.0 # analysierte Spiele der nächsten 24 h stündlich neu lesen (Quotenverlauf, 0 = aus)
 
+# Hauptschalter Tipico-Ausführung (seit 19.12.2026 aus: erst einige Wochen nur Tipps auswerten).
+# Aus = bei Tipico nur Quoten lesen: keine Anmeldung, kein Wettschein, kein Setzen. Der Autopilot analysiert
+# weiter und schreibt seinen Tipp als Papier-Tipp mit (Auswertung Karte 15).
+tipico_ausfuehrung: false
+
 probelauf: true                  # [PROBELAUF] an: alles bis zum ausgefüllten Wettschein, kein Klick auf „Wette platzieren"
 
 # Historischer Check (football-data.co.uk)
@@ -94,13 +99,13 @@ fruehquoten:
 # Tipico-Anmeldung kurz vor dem Setzen prüfen (je Anstoßzeit einmal). Abgelaufene Sitzungen nimmt die App
 # über „Anmelden“ im Wettsyndikat-Chrome wieder auf (vorbereitung.tipico_anmeldung) – nie mit Passwort.
 tipico_login:
-  aktiv: true
+  aktiv: false                   # vorerst aus (Ausführung ausgeschaltet)
   minuten_vor_wette: 10          # so viele Minuten bevor die App für ein Spiel frühestens setzt
 
 # Tagesprogramm bis zur manuellen Bestätigung. Erteilt niemals einen Wettauftrag.
 vorbereitung:
   aktiv: true
-  tipico_anmeldung: true         # vorhandene Chrome-Sitzung über „Anmelden“ wiederaufnehmen
+  tipico_anmeldung: false        # vorhandene Chrome-Sitzung über „Anmelden“ wiederaufnehmen (vorerst aus)
 
 # Autopilot: arbeitet ohne Klick, auch wenn niemand am PC sitzt (Spieltag laden, analysieren, setzen).
 # Alle harten Sperren (grenzen.*) und der Probelauf-Schalter gelten unverändert.

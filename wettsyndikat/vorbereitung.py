@@ -37,6 +37,7 @@ class Vorbereitung:
 
     def anmeldung_erlaubt(self) -> bool:
         return (self.aktiv and self.cfg.e("vorbereitung.tipico_anmeldung") is True
+                and self.cfg.e("tipico_ausfuehrung", True) is not False
                 and self.cfg.e("chrome.cdp_url") == "http://127.0.0.1:9222"
                 and not self.app._laufende_wetten)
 

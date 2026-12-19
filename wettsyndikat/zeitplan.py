@@ -174,7 +174,8 @@ class Zeitplan:
         Geprüft wird je Anstoßzeit einmal, ``tipico_login.minuten_vor_wette`` (Standard 10) Minuten bevor die
         App für diese Spiele frühestens setzt. Frühester Setzzeitpunkt = Beginn der Aufstellungsprüfung
         (``ablauf.aufstellung_pruefen_ab_min``): danach folgen Runde 4 und gleich die Wette."""
-        if not self.cfg.e("tipico_login.aktiv", True) or not self.app.chrome.verbunden:
+        if (not self.cfg.e("tipico_login.aktiv", True) or self.cfg.e("tipico_ausfuehrung", True) is False
+                or not self.app.chrome.verbunden):
             return None
         if not (self.cfg.e("autopilot.aktiv") or self.db.wetten_mit_status("wartet_fenster")):
             return None
@@ -211,7 +212,7 @@ class Zeitplan:
             grund = "Bitte bei tipico.de im Wettsyndikat-Chrome anmelden"
             self.app.tipico.wartet_auf_nutzer = grund
             self.db.protokoll("tipico", f"Vor den Spielen um {zeit.uhrzeit_text(anpfiff)}: Tipico nicht angemeldet – "
-                                        f"{erg.get('grund') or grund}. Die App gibt kein Passwort ein.", stufe="warnung")
+                                        f"{(erg.get('grund') or grund).rstrip('.')}. Die App gibt kein Passwort ein.", stufe="warnung")
 
     async def schlussquote(self, s: dict) -> None:
         try:

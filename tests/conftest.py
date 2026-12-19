@@ -36,6 +36,8 @@ def cfg(tmp_path) -> Konfig:
                  "zusatzdaten.belastung": False, "zusatzdaten.weitere_maerkte": False,
                  "zusatzdaten.historie_auffrischen": False, "fruehquoten.aktiv": False,  # nur explizite Tests mit simulierten Quellen starten sie
                  "tipico_login.aktiv": False,   # geplante Anmeldeprüfung nur in eigenen Tests (test_23)
+                 "tipico_ausfuehrung": True,    # Ausführungstests prüfen den Weg bis Tipico (Papier-Modus: test_24)
+                 "vorbereitung.tipico_anmeldung": True,
                  # Dämpfung und Regel U (seit 19.12.2026) nur in eigenen Tests (test_23) – die älteren Tests
                  # prüfen die Regeln des Bauauftrags
                  "regeln.remis_daempfung": 1.0, "regeln.aussenseiter_daempfung": 1.0, "regeln.max_edge": 1.0,

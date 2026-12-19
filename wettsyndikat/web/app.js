@@ -28,7 +28,7 @@ const TIPP = { "1": "Heimsieg", "X": "Unentschieden", "2": "Auswärtssieg" };
 const STATUS_TEXT = {
   entwurf: "auf dem Wettzettel", bestaetigt: "wartet", wartet_fenster: "wartet auf Wettfenster", laeuft: "läuft", vorbereitung: "Wettschein wird vorbereitet",
   uebermittlung: "Übermittlung läuft", platziert: "platziert", nicht_platziert: "nicht platziert", probelauf_ok: "Probelauf ok", unklar: "unklar – prüfen!",
-  rueckfrage: "Rückfrage", verworfen: "verworfen",
+  rueckfrage: "Rückfrage", verworfen: "verworfen", papier: "nur Papier",
 };
 const ANALYSE_TEXT = {
   neu: "nicht gestartet", daten: "Datenpaket", r1: "Runde 1", r2: "Runde 2", r3: "Runde 3", "r1+4": "Runde 1+4",
@@ -1603,6 +1603,8 @@ async function renderEinstellungen() {
         <p class="klein leise">Je Anstoßzeit einmal, kurz bevor die App frühestens setzt (Startelfen-Prüfung). Ist die Sitzung abgelaufen und nicht wiederherstellbar, warnt die App in der Übersicht – anmelden musst du dich selbst.</p></div>
       <div class="karte"><h2>Wett-Autopilot</h2>
         <label class="check"><input type="checkbox" data-pfad="autopilot.aktiv" data-alt="${W.autopilot.aktiv}" ${W.autopilot.aktiv ? "checked" : ""}> Autopilot an – arbeitet ohne Klick</label>
+        <label class="check"><input type="checkbox" data-pfad="tipico_ausfuehrung" data-alt="${W.tipico_ausfuehrung !== false}" ${W.tipico_ausfuehrung !== false ? "checked" : ""}> Bei Tipico ausführen (Anmeldung prüfen, Wettschein ausfüllen, setzen)</label>
+        <p class="klein leise">Aus: Die App liest bei Tipico nur Quoten, meldet sich nie an und füllt keinen Wettschein aus. Der Autopilot analysiert weiter und schreibt seinen Tipp als Papier-Tipp mit der aktuellen Tipico-Quote mit – Auswertung Karte 15.</p>
         <div class="einst-gruppe abstand">
           <label>Worauf setzen</label><select data-pfad="autopilot.modus" data-alt="${esc(W.autopilot.modus)}">
             <option value="alle" ${W.autopilot.modus === "alle" ? "selected" : ""}>Jedes analysierte Spiel (bester Tipp)</option>

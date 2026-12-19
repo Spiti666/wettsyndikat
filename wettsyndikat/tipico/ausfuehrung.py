@@ -92,6 +92,9 @@ class TipicoAusfuehrung:
                                   "nicht erneut setzen", **felder)
 
         try:
+            if self.cfg.e("tipico_ausfuehrung", True) is False:
+                # Hauptschalter aus: Tipico wird für Wetten gar nicht geöffnet (kein Login, kein Wettschein)
+                return ende("nicht_platziert", "Tipico-Ausführung ist ausgeschaltet (Einstellungen) – nur Papier")
             # 1. Prüfen (harte Sperren und gewähltes Wettfenster, erneut direkt vor der Ausführung)
             pruefe_wette(self.db, self.cfg, spiel_id=spiel["id"], tipp=tipp, einsatz=einsatz,
                          mindestquote=mindestquote, probelauf=probelauf_jetzt(), ausser_wette_id=wette_id)
@@ -259,6 +262,7 @@ class TipicoAusfuehrung:
     def wiederaufnahme_erlaubt(self) -> bool:
         """Sitzung über „Anmelden“ wiederaufnehmen nur im eigenen Wettsyndikat-Chrome und wenn eingeschaltet."""
         return (self.cfg.e("vorbereitung.tipico_anmeldung") is True
+                and self.cfg.e("tipico_ausfuehrung", True) is not False
                 and self.cfg.e("chrome.cdp_url") == "http://127.0.0.1:9222")
 
     async def _wiederaufnehmen(self, seite: TipicoSeite) -> dict:

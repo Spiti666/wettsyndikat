@@ -59,6 +59,7 @@ LOCKERER_WENN_NIEDRIGER = {
 EDITIERBAR: dict[str, type] = {
     **{f: float for f in LOCKERER_WENN_HOEHER | LOCKERER_WENN_NIEDRIGER},
     "probelauf": bool,
+    "tipico_ausfuehrung": bool,
     "vorbereitung.aktiv": bool,
     "vorbereitung.tipico_anmeldung": bool,
     **{f"konsens.gewichte.{m}": float for m in MODELLE},

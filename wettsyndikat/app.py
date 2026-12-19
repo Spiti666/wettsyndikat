@@ -42,6 +42,10 @@ def _std_alt(iso: str | None) -> float:
     return (zeit.jetzt() - zeit.parse(iso)).total_seconds() / 3600
 
 
+
+class _TipicoAus(Exception):
+    """Interner Sprung: Tipico-Ausführung ausgeschaltet, Anmeldung nicht prüfen."""
+
 class AppFehler(Exception):
     def __init__(self, text: str, code: int = 400, daten: dict | None = None):
         super().__init__(text)
@@ -145,9 +149,22 @@ class App:
         await self.chrome.trennen()
 
     # -- Status (Start-Bildschirm) --------------------------------------------------------
+    @property
+    def tipico_ausfuehrung(self) -> bool:
+        """Hauptschalter: Darf die App bei Tipico Wettscheine ausfüllen, setzen und die Anmeldung prüfen?
+        Aus = nur Quoten lesen; der Autopilot schreibt seine Tipps auf Papier mit."""
+        return self.cfg.e("tipico_ausfuehrung", True) is not False
+
+    def _tipico_still(self) -> None:
+        """Bei ausgeschalteter Ausführung keine Anmelde-Hinweise zu Tipico."""
+        if not self.tipico_ausfuehrung:
+            self.login_status["Tipico"] = {"ok": None, "grund": "Ausführung aus – nur Quoten lesen"}
+            self.tipico.wartet_auf_nutzer = None
+
     def status(self) -> dict:
         st = limit_status(self.db, self.cfg)
         unklar = self.db.wetten_mit_status("unklar")
+        self._tipico_still()
         return {
             "zeit": jetzt_utc(),
             "chrome": {"verbunden": self.chrome.verbunden, "fehler": self.chrome.letzter_fehler,
@@ -229,6 +246,7 @@ class App:
                         self.login_status[m] = {"ok": False, "grund": "Chrome nicht verbunden"}
                 self.login_status["Tipico"] = {"ok": False, "grund": "Chrome nicht verbunden"}
                 self.kontostand = None
+                self._tipico_still()
             else:
                 async def modell(m: str):
                     if self.cfg.e(f"adapter.{m}") == "lokal":
@@ -267,6 +285,8 @@ class App:
 
                 await asyncio.gather(*(modell(m) for m in MODELLE))
                 try:
+                    if not self.tipico_ausfuehrung:
+                        raise _TipicoAus
                     t = await self.tipico.status(anmelden=self.vorbereitung.anmeldung_erlaubt)
                     self.kontostand = t.get("kontostand")
                     self.login_status["Tipico"] = {"ok": bool(t.get("eingeloggt")),
@@ -276,6 +296,9 @@ class App:
                         self.tipico.wartet_auf_nutzer = None
                 except NotAusAktiv:
                     raise
+                except _TipicoAus:
+                    self.kontostand = None
+                    self._tipico_still()
                 except Exception as ex:  # noqa: BLE001
                     self.kontostand = None
                     self.login_status["Tipico"] = {"ok": False, "grund": f"Sitzung nicht prüfbar ({type(ex).__name__})"}
@@ -608,7 +631,7 @@ class App:
         if not self.chrome.verbunden:
             warnungen.append("Chrome ist nicht verbunden")
         tl = self.login_status.get("Tipico") or {}
-        if tl.get("ok") is False:
+        if tl.get("ok") is False and self.tipico_ausfuehrung:
             warnungen.append(f"Tipico: nicht angemeldet ({tl.get('grund') or 'bitte im Wettsyndikat-Chrome anmelden'})")
         warn_prot = self.db.wert("SELECT COUNT(*) FROM protokoll WHERE stufe='warnung' AND zeit >= ?",
                                  (zeit.iso(zeit.jetzt() - timedelta(hours=24)),)) or 0
