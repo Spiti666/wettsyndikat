@@ -99,25 +99,65 @@ def test_kicker_spiel_fordert_paarung_und_anpfiff(cfg):
     assert ticker._spiel_url([koeln], {**spiel, "heim": "1. FC Köln"}) == url
 
 
-@pytest.mark.parametrize("vorhanden", [True, False])
-async def test_prognose_kommt_ausschliesslich_von_kicker(umgebung, monkeypatch, vorhanden):
+@pytest.mark.parametrize("fotmob_typ", ["predicted", "lastStarting11"])
+async def test_prognose_zuerst_von_kicker(umgebung, monkeypatch, fotmob_typ):
+    """Kicker ist erste Quelle für die voraussichtliche Startelf (Wunsch des Nutzers, 19.12.2026)."""
     u = umgebung
     spiel = spiel_anlegen(u["db"])
+    alt = u["an"].fotmob.aufstellung
+    monkeypatch.setattr(u["an"].fotmob, "aufstellung", lambda pp: {**alt(pp), "typ": fotmob_typ})
 
     async def aufstellung(spiel, spieltag, *, offiziell):
         assert not offiziell
-        if vorhanden:
-            return {"quelle": "kicker.de", "vorhanden": True, "offiziell": False,
-                    "heim": {"startelf": ["Kicker Heim"]}, "auswaerts": {"startelf": ["Kicker Gast"]}}
+        return {"quelle": "kicker.de", "vorhanden": True, "offiziell": False,
+                "heim": {"startelf": ["Kicker Heim"]}, "auswaerts": {"startelf": ["Kicker Gast"]}}
+
+    monkeypatch.setattr(u["an"].kicker, "aufstellung", aufstellung)
+    text, paket = await u["an"].datenpaket(spiel)
+    assert "Quelle: kicker.de" in text and "Kicker Heim" in text and "Karius" not in text
+    assert paket["aufstellung"]["quelle"] == "kicker.de"
+    assert not u["db"].spiel("1001")["aufstellungen_offiziell"]
+
+
+@pytest.mark.parametrize("fotmob_typ", ["predicted", "lastStarting11"])
+async def test_ohne_kicker_springt_fotmob_ein(umgebung, monkeypatch, fotmob_typ):
+    u = umgebung
+    spiel = spiel_anlegen(u["db"])
+    alt = u["an"].fotmob.aufstellung
+    monkeypatch.setattr(u["an"].fotmob, "aufstellung", lambda pp: {**alt(pp), "typ": fotmob_typ})
+
+    async def aufstellung(spiel, spieltag, *, offiziell):
         return None
 
     monkeypatch.setattr(u["an"].kicker, "aufstellung", aufstellung)
     text, paket = await u["an"].datenpaket(spiel)
-    assert "Quelle: kicker.de" in text
-    assert "Karius" not in text and "Kobel" not in text
-    assert ("Kicker Heim" in text) == vorhanden
-    assert paket["aufstellung"]["vorhanden"] == vorhanden
-    assert not u["db"].spiel("1001")["aufstellungen_offiziell"]
+    art = "voraussichtlich" if fotmob_typ == "predicted" else "letzte Startelf (noch keine Prognose)"
+    assert f"[Aufstellungen – {art}] (Quelle: fotmob.com" in text and "Karius" in text
+    assert paket["aufstellung"]["quelle"] == "fotmob.com"
+
+
+async def test_spielerbewertungen_kommen_von_fotmob(umgebung, monkeypatch):
+    u = umgebung
+    spiel = spiel_anlegen(u["db"])
+    alt = u["an"].fotmob.aufstellung
+
+    def mit_noten(pp):
+        a = alt(pp)
+        a["heim"] = {**a["heim"], "fehlend": [{"name": "Musiala", "art": "Verletzung", "note": 7.6}],
+                     "bewertung": {"schnitt": 7.05, "mit_note": 11, "beste": [{"name": "Kane", "note": 8.1}],
+                                   "schwaechste": [{"name": "Boey", "note": 6.4}], "marktwert": 712000000, "alter": 27.3}}
+        return a
+    monkeypatch.setattr(u["an"].fotmob, "aufstellung", mit_noten)
+
+    async def aufstellung(spiel, spieltag, *, offiziell):
+        return {"quelle": "kicker.de", "vorhanden": True, "offiziell": False,
+                "heim": {"startelf": ["Kicker Heim"]}, "auswaerts": {"startelf": ["Kicker Gast"]}}
+    monkeypatch.setattr(u["an"].kicker, "aufstellung", aufstellung)
+    text, _ = await u["an"].datenpaket(spiel)
+    assert "[Spielerbewertungen – FotMob-Saisonnoten" in text
+    assert "Kane 8,1" in text and "Marktwert der Elf 712 Mio. €" in text
+    assert "Musiala (Verletzung, Saisonnote 7,6)" in text
+    assert "Kicker Heim" in text                                   # Elf weiter von Kicker
 
 
 async def test_runde_4_nutzt_offizielle_kicker_elf_bei_fotmob_prognose(umgebung, monkeypatch):

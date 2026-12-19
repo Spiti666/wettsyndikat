@@ -468,8 +468,8 @@ class App:
             elf = json.loads(roh or "{}").get("aufstellung")
         except (ValueError, AttributeError):
             elf = None
-        # Alte FotMob-Prognosen dürfen nicht als Kicker-Elf erscheinen.
-        if not isinstance(elf, dict) or (not elf.get("offiziell") and elf.get("quelle") != "kicker.de"):
+        # Voraussichtliche Elf nur mit bekannter Quelle (FotMob-Prognose oder Kicker)
+        if not isinstance(elf, dict) or (not elf.get("offiziell") and elf.get("quelle") not in ("kicker.de", "fotmob.com")):
             elf = None
         quoten = self.db.alle("SELECT * FROM quoten WHERE spiel_id=? ORDER BY zeit DESC, id DESC LIMIT 40", (spiel_id,))
         wetten = self.db.alle("SELECT * FROM wetten WHERE spiel_id=? ORDER BY id DESC", (spiel_id,))

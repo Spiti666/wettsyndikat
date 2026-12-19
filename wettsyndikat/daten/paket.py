@@ -222,18 +222,43 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
             fehlend = (aufstellung.get(key) or {}).get("fehlend")
             if fehlend:
                 z.append(f"- {name}: " + "; ".join(
-                    f"{x['name']} ({x['art']}{', Rückkehr: ' + x['rueckkehr'] if x.get('rueckkehr') else ''})" for x in fehlend))
+                    f"{x['name']} ({x['art']}{', Saisonnote ' + _k1(x['note']) if x.get('note') else ''}"
+                    f"{', Rückkehr: ' + x['rueckkehr'] if x.get('rueckkehr') else ''})" for x in fehlend))
             elif fehlend is not None:
                 z.append(f"- {name}: keine gemeldet")
             else:
                 z.append(f"- {name}: {NF}")
         z.append("")
-        art = "OFFIZIELL" if aufstellung.get("offiziell") else "voraussichtlich"
-        quelle = "fotmob.com" if aufstellung.get("offiziell") else "kicker.de"
+        bew = {k: (aufstellung.get(k) or {}).get("bewertung") for k in ("heim", "auswaerts")}
+        if any(bew.values()):
+            z.append(f"[Spielerbewertungen – FotMob-Saisonnoten der erwarteten Startelf] ({sq})")
+            for key, name in (("heim", heim), ("auswaerts", gast)):
+                b = bew.get(key)
+                if not b:
+                    z.append(f"- {name}: {NF}")
+                    continue
+                teile = []
+                if b.get("schnitt") is not None:
+                    teile.append(f"Ø Saisonnote {_k1(b['schnitt'])} ({b['mit_note']} Spieler mit Note)")
+                if b.get("beste"):
+                    teile.append("beste: " + ", ".join(f"{x['name']} {_k1(x['note'])}" for x in b["beste"]))
+                if b.get("schwaechste"):
+                    teile.append("schwächste: " + ", ".join(f"{x['name']} {_k1(x['note'])}" for x in b["schwaechste"]))
+                if b.get("marktwert"):
+                    teile.append(f"Marktwert der Elf {b['marktwert'] / 1e6:.0f} Mio. €")
+                if b.get("alter"):
+                    teile.append(f"Ø Alter {_k1(b['alter'])}")
+                z.append(f"- {name}: " + "; ".join(teile))
+            z.append("- Die Noten zeigen auch, wie schwer ein Ausfall wiegt (Saisonnote bei den Verletzten und Gesperrten).")
+            z.append("")
+        letzte = str(aufstellung.get("typ") or "").lower() == "laststarting11"
+        art = "OFFIZIELL" if aufstellung.get("offiziell") else (
+            "letzte Startelf (noch keine Prognose)" if letzte else "voraussichtlich")
+        quelle = "kicker.de" if aufstellung.get("quelle") == "kicker.de" else "fotmob.com"
         stand = _uhr(aufstellung.get("stand") or spielseite_zeit)
         url = f", {aufstellung['url']}" if aufstellung.get("url") else ""
         z.append(f"[Aufstellungen – {art}] (Quelle: {quelle}, Stand {stand}{url})")
-        if aufstellung.get("vorhanden") and (aufstellung.get("offiziell") or aufstellung.get("quelle") == "kicker.de"):
+        if aufstellung.get("vorhanden"):
             for key, name in (("heim", heim), ("auswaerts", gast)):
                 t = aufstellung.get(key) or {}
                 elf = ", ".join(t.get("startelf") or []) or NF

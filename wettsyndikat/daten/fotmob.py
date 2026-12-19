@@ -26,6 +26,32 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 _NEXT = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
 
 
+
+def _note(p: dict) -> float | None:
+    """FotMob-Saisonnote eines Spielers (0–10), falls vorhanden."""
+    try:
+        n = float(((p.get("performance") or {}).get("seasonRating")))
+    except (TypeError, ValueError):
+        return None
+    return n if 0 < n <= 10 else None
+
+
+def _bewertung(t: dict) -> dict | None:
+    """Spielerbewertungen einer Startelf laut FotMob: Ø Saisonnote, beste Spieler, Marktwert, Alter."""
+    elf = t.get("starters") or []
+    noten = [(p.get("name"), _note(p)) for p in elf]
+    mit = [(n, x) for n, x in noten if x is not None]
+    if not mit and not t.get("totalStarterMarketValue"):
+        return None
+    return {
+        "schnitt": round(sum(x for _, x in mit) / len(mit), 2) if mit else None,
+        "mit_note": len(mit),
+        "beste": [{"name": n, "note": x} for n, x in sorted(mit, key=lambda v: v[1], reverse=True)[:3]],
+        "schwaechste": [{"name": n, "note": x} for n, x in sorted(mit, key=lambda v: v[1])[:2]],
+        "marktwert": t.get("totalStarterMarketValue"),
+        "alter": t.get("averageStarterAge"),
+    }
+
 class FotMobFehler(Exception):
     pass
 
@@ -205,13 +231,15 @@ class FotMob:
                 u = p.get("unavailability") or {}
                 art = {"injury": "Verletzung", "suspension": "Sperre", "international": "Länderspiel"}.get(
                     str(u.get("type", "")).lower(), str(u.get("type") or "unbekannt"))
-                fehlend.append({"name": p.get("name"), "art": art, "rueckkehr": u.get("expectedReturn")})
+                fehlend.append({"name": p.get("name"), "art": art, "rueckkehr": u.get("expectedReturn"),
+                                "note": _note(p)})
             aus["heim" if seite == "homeTeam" else "auswaerts"] = {
                 "name": t.get("name"),
                 "formation": t.get("formation"),
                 "startelf": [p.get("name") for p in t.get("starters") or []],
                 "trainer": (t.get("coach") or {}).get("name") if isinstance(t.get("coach"), dict) else None,
                 "fehlend": fehlend,
+                "bewertung": _bewertung(t),
             }
         return aus
 

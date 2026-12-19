@@ -211,11 +211,19 @@ class Analyse:
         if auf and auf.get("offiziell"):
             self.db.setze_spiel(spiel["id"], aufstellungen_offiziell=1, aufstellungen_zeit=sp_zeit)
         else:
+            # Voraussichtliche Startelf: Kicker zuerst (Wunsch des Nutzers), sonst FotMobs Prognose bzw. letzte Startelf.
+            # Alles andere (Ausfälle, Spielerbewertungen) kommt immer von FotMob.
             fotmob = auf or {}
-            auf = await self._kicker_aufstellung(spiel, pp)
-            auf = auf or {"offiziell": False, "vorhanden": False, "quelle": "kicker.de", "stand": jetzt_utc()}
+            fm = {**fotmob, "quelle": "fotmob.com", "stand": sp_zeit} if fotmob.get("vorhanden") else None
+            kicker = await self._kicker_aufstellung(spiel, pp)
+            if kicker and kicker.get("vorhanden"):
+                auf = kicker
+            else:
+                auf = fm or kicker or {"offiziell": False, "vorhanden": False, "quelle": "kicker.de",
+                                       "stand": jetzt_utc()}
             for seite in ("heim", "auswaerts"):
                 auf.setdefault(seite, {})["fehlend"] = (fotmob.get(seite) or {}).get("fehlend")
+                auf[seite]["bewertung"] = (fotmob.get(seite) or {}).get("bewertung")
         ref, tip = await self.quoten_lesen(spiel, "analyse")
         belastung = await self._belastung(spiel, pp) if self.cfg.e("zusatzdaten.belastung", True) else None
         weitere = None

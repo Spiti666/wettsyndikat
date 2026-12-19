@@ -678,7 +678,8 @@ function startelfen({spiel, aufstellung: elf, letzte_pruefung, fortschritt}) {
   const quelle = elf?.quelle === "kicker.de" ? "Kicker" : "FotMob";
   const pruefung = letzte_pruefung ? `Zuletzt geprüft am ${uhr(letzte_pruefung)}` : `Prüfung ab ${uhr(pruefstart(spiel))}`;
   const stand = offiziell ? spiel.aufstellungen_zeit : elf?.stand;
-  const text = offiziell ? "Offizielle Startelfen" : komplett ? "Voraussichtliche Startelfen" : "Startelfen ausstehend";
+  const letzte = String(elf?.typ || "").toLowerCase() === "laststarting11";
+  const text = offiziell ? "Offizielle Startelfen" : komplett ? (letzte ? "Letzte Startelfen (noch keine Prognose)" : "Voraussichtliche Startelfen") : "Startelfen ausstehend";
   return `<section class="karte abstand aufstellungen"><div class="zeile zwischen">
       <h2>${text} ${komplett ? `<span class="pille ${offiziell ? "gruen" : ""}">${quelle} · ${uhr(stand)}</span>` : ""}</h2>
       ${rundenHtml(fortschritt)}</div>
