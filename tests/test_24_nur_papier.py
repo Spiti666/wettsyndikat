@@ -79,3 +79,23 @@ def test_keine_anmelde_hinweise_und_keine_pruefung(papier, db):
     assert not any("Tipico" in w for w in papier.tagesbericht()["warnungen"])
     papier.chrome.__dict__["verbunden"] = True
     assert papier.zeitplan.anmeldung_faellig() is None
+
+
+def test_ausfuehrung_zeigt_keine_alten_anmeldehinweise(papier, db):
+    spiel_anlegen(db, sid="1", minuten=120)
+    db.ausfuehren("INSERT INTO wetten(spiel_id, tipp, einsatz, mindestquote, zeitpunkt, status, grund, probelauf,"
+                  " automatisch, erstellt) VALUES('1','1',1.0,1.5,'sofort','nicht_platziert',"
+                  "'Bitte bei tipico.de neu einloggen',1,1,'2026-12-18T10:00:00+00:00')")
+    db.protokoll("tipico", "Tipico-Sitzung: Bitte die Anmeldung im Wettsyndikat-Chrome abschließen.", stufe="warnung",
+                 spiel_id="1")
+    db.protokoll("tipico", "3-Weg-Quoten (Tipp): 1 = 2.00", spiel_id="1")
+    a = papier.ausfuehrung()
+    assert a["ausfuehrung_aus"]
+    w, = a["wetten"]
+    assert w["grund"] == "nicht an Tipico gegeben" and w["neutral"]
+    texte = [p["nachricht"] for p in a["protokoll"]]
+    assert texte == ["3-Weg-Quoten (Tipp): 1 = 2.00"]
+    d = papier.spiel_detail("1")
+    assert all("einloggen" not in (x["grund"] or "") for x in d["wetten"])
+    assert all("Anmeldung" not in p["nachricht"] for p in d["protokoll"])
+    assert "einloggen" in db.eine("SELECT grund FROM wetten")["grund"]     # Datenbank bleibt unverändert

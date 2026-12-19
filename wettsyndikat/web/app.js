@@ -1241,7 +1241,7 @@ function bestaetigungsDialog() {
 async function renderAusfuehrung() {
   const r = await api("GET", "/api/ausfuehrung");
   if (!r.ok) return;
-  const { wetten, protokoll, wartet_auf_nutzer } = r.daten;
+  const { wetten, protokoll, wartet_auf_nutzer, ausfuehrung_aus } = r.daten;
   const zeilen = wetten.map((w) => {
     let aktionen = "";
     if (w.status === "rueckfrage") aktionen = `<div class="zeile abstand"><button class="btn gefahr klein" data-rf="${w.id}" data-a="setzen">Trotzdem setzen</button><button class="btn klein" data-rf="${w.id}" data-a="verwerfen">Verwerfen</button></div>`;
@@ -1255,7 +1255,7 @@ async function renderAusfuehrung() {
       <div class="klein">${esc(TIPP[w.tipp])} (${w.tipp}) · Einsatz ${euro(w.einsatz)} · Mindestquote ${quote(w.mindestquote)}
         · gelesene Quote ${quote(w.quote_gelesen)} · <strong>erhaltene Quote ${quote(w.quote_erhalten)}</strong>
         · Wett-ID ${esc(w.wett_id || "–")} · ${w.zeit_platziert ? "platziert " + uhr(w.zeit_platziert) : "bestätigt " + uhr(w.bestaetigt_um)}</div>
-      ${w.grund ? `<div class="klein ${["nicht_platziert", "unklar"].includes(w.status) ? "nok" : "leise"}">${esc(w.grund)}</div>` : ""}
+      ${w.grund ? `<div class="klein ${!w.neutral && ["nicht_platziert", "unklar"].includes(w.status) ? "nok" : "leise"}">${esc(w.grund)}</div>` : ""}
       ${aktionen}
       ${(w.screenshot_vor || w.screenshot_nach) ? `<div class="klein leise">Screenshots (öffnen sich in neuem Tab):
         ${w.screenshot_vor ? `<a href="/screenshots/${esc(w.screenshot_vor)}" target="_blank" rel="noopener">Wettschein vor dem Klick</a>` : ""}
@@ -1264,6 +1264,7 @@ async function renderAusfuehrung() {
     </div>`;
   }).join("");
   $("#inhalt").innerHTML = `<h1>Ausführung</h1>
+    ${ausfuehrung_aus ? `<div class="karte klein leise">Die Tipico-Ausführung ist ausgeschaltet: Die App meldet sich nicht an und setzt nichts. Der Autopilot notiert seine Tipps auf Papier – Auswertung, Karte 15.</div>` : ""}
     ${wartet_auf_nutzer ? `<div class="rotbox"><strong>Die App wartet auf Sie:</strong> ${esc(wartet_auf_nutzer)}</div>` : ""}
     ${zeilen || "<div class='karte'>Noch keine bestätigten Wetten.</div>"}
     <h3>Live-Protokoll (Tipico)</h3><div class="karte protokoll">${protokoll.map((p) => `<div class="${esc(p.stufe)}">${uhr(p.zeit)} ${p.wette_id ? "#" + p.wette_id + " " : ""}${esc(p.nachricht)}${p.screenshot ? ` <a href="/screenshots/${esc(p.screenshot)}" target="_blank">Screenshot</a>` : ""}</div>`).join("") || "<span class='leise'>leer</span>"}</div>`;

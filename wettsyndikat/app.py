@@ -474,6 +474,7 @@ class App:
         quoten = self.db.alle("SELECT * FROM quoten WHERE spiel_id=? ORDER BY zeit DESC, id DESC LIMIT 40", (spiel_id,))
         wetten = self.db.alle("SELECT * FROM wetten WHERE spiel_id=? ORDER BY id DESC", (spiel_id,))
         prot = self.db.alle("SELECT * FROM protokoll WHERE spiel_id=? ORDER BY id DESC LIMIT 80", (spiel_id,))
+        wetten, prot = self._ohne_anmeldehinweise(wetten, prot)
         return {"spiel": {**s, "anpfiff_text": zeit.uhrzeit_text(s["anpfiff"])}, "bewertung": bew, "runden": runden,
                 "letzte_pruefung": self.zeitplan.letzte_pruefung.get(spiel_id), "aufstellung": elf,
                 "chats": chats, "pakete": pakete, "quoten": quoten, "wetten": wetten, "protokoll": prot,
@@ -910,7 +911,24 @@ class App:
             w["laeuft_jetzt"] = w["id"] in self._laufende_wetten
         prot = self.db.alle("SELECT * FROM protokoll WHERE bereich IN ('tipico','bestaetigung','zeitplan') "
                             "ORDER BY id DESC LIMIT 120")
-        return {"wetten": wetten, "protokoll": prot, "wartet_auf_nutzer": self.tipico.wartet_auf_nutzer}
+        wetten, prot = self._ohne_anmeldehinweise(wetten, prot)
+        return {"wetten": wetten, "protokoll": prot, "wartet_auf_nutzer": self.tipico.wartet_auf_nutzer,
+                "ausfuehrung_aus": not self.tipico_ausfuehrung}
+
+    _ANMELDE_TEXTE = ("einloggen", "anmeldung", "anmelden", "tipico-sitzung", "nicht angemeldet")
+
+    def _ohne_anmeldehinweise(self, wetten: list[dict], prot: list[dict]) -> tuple[list[dict], list[dict]]:
+        """Bei ausgeschalteter Tipico-Ausführung keine Anmelde-Hinweise zeigen – auch nicht aus alten Einträgen
+        (die Datenbank bleibt unverändert)."""
+        if self.tipico_ausfuehrung:
+            return wetten, prot
+        def anmeldung(text: str | None) -> bool:
+            return any(k in (text or "").lower() for k in self._ANMELDE_TEXTE)
+        for w in wetten:
+            if anmeldung(w.get("grund")):
+                w["grund"] = "nicht an Tipico gegeben"
+                w["neutral"] = True
+        return wetten, [p for p in prot if not anmeldung(p.get("nachricht"))]
 
     def rueckfrage(self, wette_id: int, aktion: str) -> dict:
         w = self.db.wette(wette_id)
