@@ -68,6 +68,26 @@ async def test_analyse_startet_erst_45_minuten_vor_anpfiff(app, db, monkeypatch)
     assert gestartet == ["2"]
 
 
+async def test_fehlende_referenzquote_nur_alle_15_minuten_neu_versuchen(app, db, monkeypatch):
+    from wettsyndikat import autopilot as AP
+    gestartet = []
+    monkeypatch.setattr(app.analyse, "starte", lambda ids: gestartet.extend(ids) or ids)
+    uhr = [1000.0]
+    monkeypatch.setattr(AP.time, "monotonic", lambda: uhr[0])
+    spiel_anlegen(db, sid="1", minuten=40, status="warte_quote")
+    for _ in range(20):                      # zehn Minuten Takte zu 30 s: kein Neustart
+        await app.autopilot.takt()
+        uhr[0] += 30
+    assert gestartet == []
+    uhr[0] = 1000.0 + AP.QUOTE_PAUSE_S
+    await app.autopilot.takt()
+    await app.autopilot.takt()
+    assert gestartet == ["1"]                # nach der Pause genau ein neuer Versuch
+    uhr[0] += AP.QUOTE_PAUSE_S
+    await app.autopilot.takt()
+    assert gestartet == ["1", "1"]
+
+
 async def test_setzt_1_euro_auf_jedes_analysierte_spiel(app, db):
     spiel_anlegen(db, sid="1", minuten=30)
     fertig_bewertet(db, "1")

@@ -4,6 +4,7 @@ Pro Takt (alle 30 s aus dem Zeitplan):
  1. Spieltag von heute einmal am Tag selbst laden (bei Fehler später erneut versuchen).
  2. ``analyse_minuten_vor_anpfiff`` vor Anpfiff (Standard 150) die Analyse starten: Runden 1–3 in Ruhe,
     Runde 4 sobald die offiziellen Aufstellungen da sind (normaler Ablauf, kein Kaltstart mit 6 % Mindest-Edge).
+    Fehlt die Referenzquote („warte_quote“), erst nach ``QUOTE_PAUSE_S`` (15 Min.) erneut versuchen.
  3. Ist die Analyse fertig: ``einsatz`` (Standard 1 €) auf den Tipp setzen –
       modus "alle":  auf jedes analysierte Spiel, Tipp mit dem größten Edge (bei Grün die Empfehlung),
       modus "gruen": nur bei grüner Ampel.
@@ -31,6 +32,9 @@ from .notaus import NotAusAktiv
 
 log = logging.getLogger(__name__)
 
+# Fehlt die Referenzquote, startet der Autopilot die Analyse höchstens so oft neu (jeder Versuch öffnet Tipico)
+QUOTE_PAUSE_S = 15 * 60
+
 
 class Autopilot:
     def __init__(self, app):
@@ -38,6 +42,7 @@ class Autopilot:
         self.cfg = app.cfg
         self.db = app.db
         self._naechster_ladeversuch = 0.0
+        self._quote_warten: dict[str, float] = {}
         self.letzte_meldung: str | None = None
 
     @property
@@ -100,8 +105,21 @@ class Autopilot:
             return
         if self.app.analyse.laeuft(s["id"]):
             return
+        neuer_versuch = s["analyse_status"] == "warte_quote"
+        if neuer_versuch:
+            # Ohne Referenzquote nicht bei jedem Takt neu starten: erst nach einer Pause wieder versuchen
+            ab = self._quote_warten.get(s["id"])
+            if ab is None:
+                self._quote_warten[s["id"]] = time.monotonic() + QUOTE_PAUSE_S
+                self._log(f"Referenzquote fehlt: {s['heim']} – {s['auswaerts']} – neuer Versuch in "
+                          f"{QUOTE_PAUSE_S // 60} Minuten", "warnung", s["id"])
+                return
+            if time.monotonic() < ab:
+                return
+            self._quote_warten[s["id"]] = time.monotonic() + QUOTE_PAUSE_S
         if self.app.analyse.starte([s["id"]]):
-            self._log(f"Analyse gestartet: {s['heim']} – {s['auswaerts']} ({bis:.0f} Min. vor Anpfiff)", spiel_id=s["id"])
+            self._log(f"Analyse {'erneut ' if neuer_versuch else ''}gestartet: {s['heim']} – {s['auswaerts']} "
+                      f"({bis:.0f} Min. vor Anpfiff)", spiel_id=s["id"])
 
     async def _setzen(self, s: dict) -> None:
         sid = s["id"]
