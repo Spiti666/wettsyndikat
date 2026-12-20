@@ -173,6 +173,41 @@ async function statusLaden() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Scrollpositionen in der Ansicht (Chatverläufe, Tabellen, Protokoll) überstehen das Auffrischen alle 3 s:
+// Beim Scrollen merken, nach jedem Neuzeichnen von #inhalt wieder setzen, beim Ansichtswechsel vergessen.
+const scrollMerker = new Map();
+function scrollSchluessel(el) {
+  const k = el.closest("[data-k]");
+  const basis = k || $("#inhalt");
+  const art = el.tagName + "." + Array.from(el.classList).join(".");
+  const gleiche = $$(el.tagName.toLowerCase(), basis).filter((x) => x.tagName + "." + Array.from(x.classList).join(".") === art);
+  return (k ? k.dataset.k : "") + "|" + art + "|" + gleiche.indexOf(el);
+}
+function scrollMerken() {
+  $$("#inhalt *").forEach((el) => {
+    if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
+      scrollMerker.set(scrollSchluessel(el), [el.scrollTop, el.scrollLeft]);
+  });
+}
+document.addEventListener("scroll", (e) => {
+  const el = e.target;
+  if (!(el instanceof Element) || !$("#inhalt").contains(el)) return;
+  scrollMerker.set(scrollSchluessel(el), [el.scrollTop, el.scrollLeft]);
+}, true);
+new MutationObserver(() => {
+  if (!scrollMerker.size) return;
+  $$("#inhalt *").forEach((el) => {
+    if (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) return;
+    const s = scrollMerker.get(scrollSchluessel(el));
+    if (s) { el.scrollTop = s[0]; el.scrollLeft = s[1]; }
+  });
+}).observe($("#inhalt"), { childList: true });
+window.addEventListener("hashchange", () => scrollMerker.clear());
+function textMarkiert() {
+  const sel = window.getSelection();
+  return !!(sel && !sel.isCollapsed && sel.toString().trim() && $("#inhalt").contains(sel.anchorNode));
+}
+
 const ROUTEN = {
   start: { render: renderStart, auto: true },
   spieltag: { render: renderSpieltag, auto: true },
@@ -202,6 +237,7 @@ async function render(still = false) {
     const r = aktuelleRoute();
     $$("#nav a").forEach((a) => a.classList.toggle("aktiv", a.dataset.r === r.name || (r.name === "spiel" && a.dataset.r === "spieltag")));
     if (!still) $("#inhalt").innerHTML = `<p class="leise">Lade …</p>`;
+    else scrollMerken();
     await ROUTEN[r.name].render(r.param, still);
     if (nummer !== renderNummer) {
       // Veraltete Darstellung hat die neuere evtl. überschrieben: War die neuere schon fertig, sofort neu
@@ -230,7 +266,7 @@ async function takt() {
     if (!await statusLaden()) return;
     const r = aktuelleRoute();
     const zettelNeu = r.name === "wettzettel" && ZETTEL && STATUS.wettzettel !== ZETTEL.eintraege.length;
-    if ((ROUTEN[r.name].auto || zettelNeu) && !modalOffen() && !eingabeAktiv() && !document.hidden && !aktionAktiv) await render(true);
+    if ((ROUTEN[r.name].auto || zettelNeu) && !modalOffen() && !eingabeAktiv() && !textMarkiert() && !document.hidden && !aktionAktiv) await render(true);
   } finally { taktAktiv = false; }
 }
 
