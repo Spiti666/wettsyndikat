@@ -52,6 +52,12 @@ SPIEL = {"liga": "1. Bundesliga", "heim": "Schalke 04", "auswaerts": "Borussia D
          "anpfiff": "2026-12-20T17:30:00+00:00"}
 
 
+@pytest.fixture(autouse=True)
+def eigene_ablage(tmp_path, monkeypatch):
+    """Jeder Test bekommt einen eigenen Ordner für die gespeicherten Kopien."""
+    monkeypatch.setattr(OM, "ABLAGE", tmp_path / "openmatchday")
+
+
 @pytest.fixture
 def om(cfg):
     urls = []
@@ -145,26 +151,86 @@ async def test_analyse_holt_xg_form_nur_wenn_eingeschaltet(cfg, db, monkeypatch)
     text, paket = await an.datenpaket(spiel)
     assert "[xG-Form, letzte 5 Ligaspiele" in text and "H 2:1 VfB Stuttgart, xG 1,9:0,8" in text
     assert paket["xg_form"]["heim"]["mit_xg"] == 1
-    an.openmatchday._stand.clear()
-    an.openmatchday.holen = lambda url: (_ for _ in ()).throw(OSError("offline"))
-    text, paket = await an.datenpaket(spiel)                        # Quelle weg: Analyse läuft weiter
+    an.openmatchday = OM.OpenMatchday(cfg, TeamZuordnung(cfg), ablage=OM.ABLAGE / "leer",
+                                      holen=lambda url: (_ for _ in ()).throw(OSError("offline")))
+    text, paket = await an.datenpaket(spiel)                        # Quelle weg, keine Kopie: Analyse läuft weiter
     assert "[xG-Form" not in text and paket["xg_form"] is None
 
 
 # -- läuft von selbst: tägliche Aktualisierung und Saisonwechsel (Wunsch des Nutzers, 20.12.2026) --
-def test_neue_daten_werden_von_selbst_nachgeladen(cfg, monkeypatch):
-    uhr = [1000.0]
-    monkeypatch.setattr(OM.time, "monotonic", lambda: uhr[0])
+def _uhr(text):
+    zeit.setze_uhr(lambda: datetime.fromisoformat(text))
+
+
+def test_abruf_nur_drei_stunden_vor_dem_spieltag(cfg):
+    """Je Liga und Spieltag genau ein Abruf, drei Stunden vor dem ersten Anpfiff (Wunsch des Nutzers)."""
     dateien = {"2627": ZEILEN[:3]}
     urls = []
     o = OM.OpenMatchday(cfg, TeamZuordnung(cfg), holen=_quelle(dateien, urls))
-    assert o.fuer_spiel(SPIEL)["heim"]["anzahl"] == 3
-    dateien["2627"] = ZEILEN                                      # open-matchday hat neu gebaut
-    uhr[0] += OM.MAX_ALTER - 60
-    assert o.fuer_spiel(SPIEL)["heim"]["anzahl"] == 3             # noch zwischengespeichert
-    uhr[0] += 120
-    assert o.fuer_spiel(SPIEL)["heim"]["anzahl"] == 5             # nach drei Stunden von selbst neu geholt
-    assert OM.MAX_ALTER == 3 * 3600
+
+    def abrufe():                       # nur die laufende Saison zählen (Dortmund hat zu wenig Spiele: Vorsaison wird geprüft)
+        return sum(u.endswith("_2627.csv") for u in urls)
+    erster = "2026-12-20T14:30:00+00:00"                              # erstes Bundesligaspiel des Tages
+    _uhr("2026-12-20T10:00:00+00:00")
+    assert o.vorladen("1. Bundesliga", erster) is False and abrufe() == 0   # zu früh: nichts holen
+    assert o.fuer_spiel(SPIEL, erster_anpfiff=erster)["heim"]["anzahl"] == 3 and abrufe() == 1   # noch keine Kopie
+    dateien["2627"] = ZEILEN                                          # open-matchday baut neu
+    _uhr("2026-12-20T11:20:00+00:00")
+    assert o.fuer_spiel(SPIEL, erster_anpfiff=erster)["heim"]["anzahl"] == 3 and abrufe() == 1   # vor der Stichzeit
+    _uhr("2026-12-20T11:31:00+00:00")
+    assert o.vorladen("1. Bundesliga", erster) is True and abrufe() == 2   # Stichzeit 11:30: einmal neu geholt
+    for uhr in ("2026-12-20T12:00:00+00:00", "2026-12-20T16:00:00+00:00", "2026-12-20T19:00:00+00:00"):
+        _uhr(uhr)
+        o.vorladen("1. Bundesliga", erster)
+        f = o.fuer_spiel(SPIEL, erster_anpfiff=erster)
+        assert f["heim"]["anzahl"] == 5 and abrufe() == 2            # den ganzen Spieltag kein weiterer Abruf
+    assert f["zeit"] == "2026-12-20T11:31:00+00:00"                   # im Datenpaket steht die echte Abrufzeit
+
+    urls.clear()
+    neu = OM.OpenMatchday(cfg, TeamZuordnung(cfg), holen=_quelle(dateien, urls))   # Neustart der App
+    assert neu.fuer_spiel(SPIEL, erster_anpfiff=erster)["heim"]["anzahl"] == 5 and abrufe() == 0
+    assert neu.abgerufen("1. Bundesliga", date(2026, 12, 20)) == datetime(2026, 12, 20, 11, 31, tzinfo=timezone.utc)
+
+    _uhr("2026-12-21T08:00:00+00:00")                                 # nächster Spieltag, erster Anpfiff 12:30
+    assert neu.vorladen("1. Bundesliga", "2026-12-21T12:30:00+00:00") is False and abrufe() == 0
+    _uhr("2026-12-21T09:30:00+00:00")
+    assert neu.vorladen("1. Bundesliga", "2026-12-21T12:30:00+00:00") is True and abrufe() == 1
+
+
+def test_fehlgeschlagener_abruf_erst_nach_30_minuten_wieder(cfg):
+    versuche = []
+
+    def holen(url):
+        versuche.append(url)
+        raise OSError("Zeitüberschreitung")
+
+    def versuche_2627():
+        return sum(u.endswith("_2627.csv") for u in versuche)
+    o = OM.OpenMatchday(cfg, TeamZuordnung(cfg), holen=holen)
+    _uhr("2026-12-20T12:00:00+00:00")
+    assert o.vorladen("1. Bundesliga", "2026-12-20T14:30:00+00:00") is False and versuche_2627() == 1
+    _uhr("2026-12-20T12:20:00+00:00")
+    o.vorladen("1. Bundesliga", "2026-12-20T14:30:00+00:00")
+    assert versuche_2627() == 1
+    _uhr("2026-12-20T12:31:00+00:00")
+    o.vorladen("1. Bundesliga", "2026-12-20T14:30:00+00:00")
+    assert versuche_2627() == 2
+
+
+async def test_zeitplan_laedt_je_liga_drei_stunden_vorher(cfg, db, monkeypatch):
+    monkeypatch.setattr(analyse_modul, "erzeuge_adapter", lambda m, *a, **k: FakeAdapter(m, Drehbuch()))
+    an = Analyse(cfg, db, None, NotAus(), FakeFotMob(), FakeOdds(), FakeTipico(), TeamZuordnung(cfg))
+    urls = []
+    an.openmatchday.holen = _quelle({s: ZEILEN for s in ("2526", "2627", "2728")}, urls)
+    spiel_anlegen(db, sid="1", minuten=150)                              # Bundesliga: erster Anpfiff in 2,5 Std.
+    spiel_anlegen(db, sid="2", minuten=400)                              # späteres Bundesligaspiel desselben Tages
+    spiel_anlegen(db, sid="3", liga="Premier League", heim="Arsenal", gast="Chelsea", minuten=200)  # erst in 3:20 Std.
+    await an.xg_form_vorladen()                                          # in Tests standardmäßig aus
+    assert urls == []
+    cfg.speichern({"zusatzdaten.xg_form": True})
+    await an.xg_form_vorladen()
+    await an.xg_form_vorladen()
+    assert [u.rsplit("/", 2)[1] for u in urls] == ["GER_1_bundesliga"]   # einmal, nur die fällige Liga
 
 
 def test_saisonbeginn_fuellt_mit_vorsaison_auf(cfg):

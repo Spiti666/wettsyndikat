@@ -86,6 +86,7 @@ zusatzdaten:
   historie_auffrischen: true     # Spielzeiten für Elo und Ligaprofil einmal am Tag auffrischen
   xg_form: true                  # xG, Schüsse aufs Tor und Großchancen der letzten Ligaspiele (open-matchday, GitHub)
   xg_form_spiele: 5              # so viele Ligaspiele je Team
+  xg_form_vorlauf_std: 3         # einmal je Liga und Spieltag neu holen, so viele Stunden vor dem ersten Anpfiff
 
 # Frühquoten: schon unter der Woche Quoten lesen und Bewegungen erkennen (nur lesen, setzt nichts)
 fruehquoten:

@@ -82,6 +82,12 @@ class Zeitplan:
         except Exception:  # noqa: BLE001
             log.exception("Tägliche Pflege fehlgeschlagen")
         try:
+            await self.app.analyse.xg_form_vorladen()
+        except (NotAusAktiv, asyncio.CancelledError):
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("xG-Form nicht vorgeladen")
+        try:
             self.app.fruehquoten.takt()
         except Exception:  # noqa: BLE001
             log.exception("Frühquoten fehlgeschlagen")

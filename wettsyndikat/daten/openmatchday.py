@@ -11,12 +11,15 @@ erzielt bzw. kassiert hat, als seine Chancen hergaben. Nur Information für die
 Analysten; ins Tormodell fließt es nicht ein. Reine HTTP-Abfrage, kein Chrome.
 
 Alles läuft von selbst, ohne Zutun des Nutzers:
-- open-matchday baut die Dateien täglich neu (meist mittags UTC, dazu Nachträge). Die App
-  holt die Datei bei einer Analyse neu, sobald ihre Kopie älter als drei Stunden ist.
+- Abgerufen wird je Liga nur einmal pro Spieltag: drei Stunden vor dem ersten Anpfiff dieser
+  Liga an diesem Tag (``zusatzdaten.xg_form_vorlauf_std``). Der Zeitplan holt die Datei dann
+  von selbst; alle Analysen des Tages nehmen diese Kopie. Die Kopie liegt in
+  ``daten/openmatchday`` und übersteht einen Neustart. Liegt noch gar keine vor, holt die
+  App sie einmal sofort.
 - Die Saison ergibt sich aus dem Datum (ab Juli die neue). Gibt es die neue Datei noch nicht
   oder hat ein Team darin noch keine fünf Spiele, füllt die App mit der Vorsaison auf,
   solange open-matchday sie noch anbietet.
-- Fehlt etwas, bleibt der Abschnitt einfach weg.
+- Fehlt etwas, bleibt der Abschnitt einfach weg (neuer Versuch frühestens nach 30 Minuten).
 
 Nutzung privat und nicht kommerziell mit Quellenangabe (Bedingung von open-matchday).
 """
@@ -25,12 +28,13 @@ from __future__ import annotations
 import csv
 import io
 import logging
-import time
-from datetime import date, datetime
+import os
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 from .. import zeit
-from ..config import Konfig
+from ..config import DATEN_DIR, Konfig
 from ..historie import saison_codes
 from ..teams import TeamZuordnung
 
@@ -44,7 +48,9 @@ ORDNER = {
     "Serie A": "ITA_1_serie-a",
     "LaLiga": "ESP_1_la-liga",
 }
-MAX_ALTER = 3 * 3600
+ABLAGE = DATEN_DIR / "openmatchday"
+VORLAUF_STD = 3           # so viele Stunden vor dem ersten Anpfiff einer Liga am Tag wird neu geholt
+NEUER_VERSUCH = timedelta(minutes=30)
 QUELLE = "open-matchday (GitHub; Daten aus FotMob, Flashscore, ESPN u. a., täglich aktualisiert)"
 AUFFAELLIG = 1.5        # ab so vielen Toren Abweichung von xG (Summe über die Spiele) wird es erwähnt
 
@@ -86,12 +92,23 @@ def _schnitt(werte: list[float]) -> float | None:
     return sum(werte) / len(werte) if werte else None
 
 
+def stichzeit(erster_anpfiff: datetime | str, vorlauf_std: float = VORLAUF_STD) -> datetime:
+    """Ab wann die Daten für einen Spieltag frisch geholt werden: erster Anpfiff der Liga minus Vorlauf."""
+    if isinstance(erster_anpfiff, str):
+        erster_anpfiff = zeit.parse(erster_anpfiff)
+    return erster_anpfiff - timedelta(hours=vorlauf_std)
+
+
 class OpenMatchday:
-    def __init__(self, cfg: Konfig, teams: TeamZuordnung, holen: Callable[[str], str] | None = None):
+    def __init__(self, cfg: Konfig, teams: TeamZuordnung, holen: Callable[[str], str] | None = None,
+                 ablage: Path | None = None):
         self.cfg = cfg
         self.teams = teams
         self.holen = holen or self._holen
-        self._stand: dict[tuple[str, str], tuple[float, list[dict]]] = {}
+        self.ablage = Path(ablage or ABLAGE)
+        self._stand: dict[tuple[str, str], tuple[datetime, list[dict]]] = {}   # (Ordner, Saison) → (abgerufen, Spiele)
+        self._fehler: dict[tuple[str, str], datetime] = {}
+        self.abrufe = 0
 
     @staticmethod
     def _holen(url: str) -> str:
@@ -103,36 +120,88 @@ class OpenMatchday:
     def _ordner(self, liga: str) -> str | None:
         return (self.cfg.sel("openmatchday.ligen") or ORDNER).get(liga)
 
-    def _datei(self, ordner: str, saison: str) -> list[dict]:
-        """Eine Saisondatei (zwischengespeichert; leer, wenn es sie nicht gibt oder sie nicht erreichbar ist)."""
-        alt = self._stand.get((ordner, saison))
-        if alt and time.monotonic() - alt[0] < MAX_ALTER:
-            return alt[1]
-        url = (self.cfg.sel("openmatchday.url") or URL).format(ordner=ordner, saison=saison)
+    def _pfad(self, ordner: str, saison: str) -> Path:
+        return self.ablage / f"{ordner}_{saison}.csv"
+
+    @staticmethod
+    def _lesen(text: str) -> list[dict]:
+        return [z for z in (zeile(r) for r in csv.DictReader(io.StringIO(text))) if z]
+
+    def _kopie(self, ordner: str, saison: str) -> tuple[datetime, list[dict]] | None:
+        """Gespeicherte Kopie (Arbeitsspeicher, sonst Festplatte) mit ihrer Abrufzeit."""
+        if (ordner, saison) in self._stand:
+            return self._stand[(ordner, saison)]
+        pfad = self._pfad(ordner, saison)
         try:
-            liste = [z for z in (zeile(r) for r in csv.DictReader(io.StringIO(self.holen(url)))) if z]
+            abgerufen = datetime.fromtimestamp(pfad.stat().st_mtime, timezone.utc)
+            kopie = (abgerufen, self._lesen(pfad.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return None
+        self._stand[(ordner, saison)] = kopie
+        return kopie
+
+    def _datei(self, ordner: str, saison: str, ab: datetime | None) -> list[dict]:
+        """Eine Saisondatei. Neu geholt wird nur, wenn noch keine Kopie da ist oder die Kopie
+        älter als die Stichzeit ``ab`` ist und diese schon erreicht ist (sonst die Kopie)."""
+        kopie = self._kopie(ordner, saison)
+        jetzt = zeit.jetzt()
+        if kopie and (ab is None or kopie[0] >= ab or jetzt < ab):
+            return kopie[1]
+        fehler = self._fehler.get((ordner, saison))
+        if fehler and jetzt - fehler < NEUER_VERSUCH:
+            return kopie[1] if kopie else []
+        url = (self.cfg.sel("openmatchday.url") or URL).format(ordner=ordner, saison=saison)
+        self.abrufe += 1
+        try:
+            text = self.holen(url)
         except Exception as ex:  # noqa: BLE001 – Zusatzinformation, darf die Analyse nie aufhalten
-            log.info("open-matchday %s %s nicht erreichbar: %s", ordner, saison, ex)
-            if alt:
-                return alt[1]
-            self._stand[(ordner, saison)] = (time.monotonic() - MAX_ALTER + 600, [])   # in zehn Minuten erneut
-            return []
-        self._stand[(ordner, saison)] = (time.monotonic(), liste)
+            if "404" not in str(ex):
+                log.info("open-matchday %s %s nicht erreichbar: %s", ordner, saison, ex)
+                self._fehler[(ordner, saison)] = jetzt
+                return kopie[1] if kopie else []
+            text = ""            # Datei gibt es (noch) nicht, z. B. neue Saison im Juli: bis zur nächsten Stichzeit merken
+        self._fehler.pop((ordner, saison), None)
+        try:
+            self.ablage.mkdir(parents=True, exist_ok=True)
+            pfad = self._pfad(ordner, saison)
+            pfad.write_text(text, encoding="utf-8")
+            os.utime(pfad, (jetzt.timestamp(), jetzt.timestamp()))       # Dateizeit = Abrufzeit
+        except OSError as ex:
+            log.info("open-matchday-Kopie nicht gespeichert: %s", ex)
+        liste = self._lesen(text) if text else []
+        self._stand[(ordner, saison)] = (jetzt, liste)
         return liste
 
-    def spiele(self, liga: str, heute: date | None = None, *, vorsaison: bool = False) -> list[dict]:
+    def spiele(self, liga: str, heute: date | None = None, *, vorsaison: bool = False,
+               ab: datetime | None = None) -> list[dict]:
         """Gespielte Partien der laufenden Saison einer Liga (leer, wenn nicht erreichbar).
 
         Mit ``vorsaison`` (oder wenn die laufende Saison noch fehlt) kommen die Spiele der Vorsaison dazu.
+        ``ab``: Stichzeit des Spieltags (siehe :func:`stichzeit`).
         """
         ordner = self._ordner(liga)
         if not ordner:
             return []
         jetzt, vorher = saison_codes(heute or zeit.jetzt().date(), 2)
-        aktuell = self._datei(ordner, jetzt)
+        aktuell = self._datei(ordner, jetzt, ab)
         if aktuell and not vorsaison:
             return aktuell
-        return self._datei(ordner, vorher) + aktuell
+        return self._datei(ordner, vorher, ab) + aktuell
+
+    def abgerufen(self, liga: str, heute: date | None = None) -> datetime | None:
+        ordner = self._ordner(liga)
+        if not ordner:
+            return None
+        kopie = self._kopie(ordner, saison_codes(heute or zeit.jetzt().date(), 1)[0])
+        return kopie[0] if kopie else None
+
+    def vorladen(self, liga: str, erster_anpfiff: datetime | str) -> bool:
+        """Für den Zeitplan: Daten des Spieltags holen, sobald die Stichzeit erreicht ist (sonst nichts)."""
+        ab = stichzeit(erster_anpfiff, float(self.cfg.e("zusatzdaten.xg_form_vorlauf_std", VORLAUF_STD)))
+        if zeit.jetzt() < ab:
+            return False
+        tag = zeit.parse(erster_anpfiff).date() if isinstance(erster_anpfiff, str) else erster_anpfiff.date()
+        return bool(self.spiele(liga, tag, ab=ab))
 
     def name_in(self, team: str, namen: set[str]) -> str | None:
         """Unser Teamname → Schreibweise bei open-matchday (genau, sonst eindeutig ähnlich)."""
@@ -182,15 +251,21 @@ class OpenMatchday:
                 return True
         return False
 
-    def fuer_spiel(self, spiel: dict, anzahl: int | None = None) -> dict | None:
-        """xG-Form beider Teams vor dem Spiel – oder ``None``, wenn die Liga oder Teams fehlen."""
+    def fuer_spiel(self, spiel: dict, anzahl: int | None = None, erster_anpfiff: datetime | str | None = None
+                   ) -> dict | None:
+        """xG-Form beider Teams vor dem Spiel – oder ``None``, wenn die Liga oder Teams fehlen.
+
+        ``erster_anpfiff``: erster Anpfiff der Liga an diesem Tag (ohne Angabe: dieses Spiel).
+        """
         anzahl = int(anzahl or self.cfg.e("zusatzdaten.xg_form_spiele", 5) or 5)
         vor = zeit.parse(spiel["anpfiff"]).date()
-        spiele = self.spiele(spiel["liga"], vor)
+        ab = stichzeit(erster_anpfiff or spiel["anpfiff"],
+                       float(self.cfg.e("zusatzdaten.xg_form_vorlauf_std", VORLAUF_STD)))
+        spiele = self.spiele(spiel["liga"], vor, ab=ab)
         if not spiele:
             return None
         if self._zu_wenig(spiele, spiel, vor, anzahl):   # Saisonbeginn: mit der Vorsaison auffüllen
-            spiele = self.spiele(spiel["liga"], vor, vorsaison=True) or spiele
+            spiele = self.spiele(spiel["liga"], vor, vorsaison=True, ab=ab) or spiele
         namen = {s["heim"] for s in spiele} | {s["gast"] for s in spiele}
         aus: dict[str, Any] = {}
         for key, team in (("heim", spiel["heim"]), ("auswaerts", spiel["auswaerts"])):
@@ -198,7 +273,8 @@ class OpenMatchday:
             aus[key] = self.team_form(spiele, name, vor, anzahl) if name else None
         if not aus["heim"] and not aus["auswaerts"]:
             return None
-        return {**aus, "quelle": QUELLE, "zeit": zeit.iso(zeit.jetzt()), "anzahl": anzahl}
+        abgerufen = self.abgerufen(spiel["liga"], vor) or zeit.jetzt()
+        return {**aus, "quelle": QUELLE, "zeit": zeit.iso(abgerufen), "anzahl": anzahl}
 
 
 # -- Text fürs Datenpaket --------------------------------------------------------------------
@@ -267,4 +343,4 @@ def text(form: dict | None, heim: str, gast: str) -> list[str]:
     return z
 
 
-__all__ = ["OpenMatchday", "zeile", "text", "ORDNER", "QUELLE"]
+__all__ = ["OpenMatchday", "zeile", "text", "stichzeit", "ORDNER", "QUELLE"]

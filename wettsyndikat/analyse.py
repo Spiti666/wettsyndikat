@@ -237,7 +237,8 @@ class Analyse:
         xg_form = None
         if self.openmatchday is not None and self.cfg.e("zusatzdaten.xg_form", True):
             try:
-                xg_form = await asyncio.to_thread(self.openmatchday.fuer_spiel, spiel)
+                xg_form = await asyncio.to_thread(self.openmatchday.fuer_spiel, spiel, None,
+                                                  self._erster_anpfiff(spiel["liga"], spiel["datum"]) or spiel["anpfiff"])
             except Exception as ex:  # noqa: BLE001
                 self._log(spiel["id"], f"xG-Form (open-matchday) nicht lesbar: {ex}", "warnung")
         heim_id = auswaerts_id = None
@@ -257,6 +258,23 @@ class Analyse:
         self.db.ausfuehren("INSERT INTO datenpakete(spiel_id, art, text, json, zeit) VALUES(?,?,?,?,?)",
                            (spiel["id"], "paket", text, json.dumps(daten, ensure_ascii=False, default=str), jetzt_utc()))
         return text, daten
+
+    def _erster_anpfiff(self, liga: str, datum: str | None) -> str | None:
+        """Erster Anpfiff einer Liga an einem Spieltag (für den Abrufzeitpunkt der xG-Form)."""
+        if not datum:
+            return None
+        return self.db.wert("SELECT MIN(anpfiff) FROM spiele WHERE liga = ? AND datum = ?", (liga, datum))
+
+    async def xg_form_vorladen(self) -> None:
+        """Zeitplan: je Liga mit Spielen heute die xG-Daten einmal holen, drei Stunden vor dem ersten Anpfiff."""
+        if self.openmatchday is None or not self.cfg.e("zusatzdaten.xg_form", True):
+            return
+        heute = zeit.heute_lokal().isoformat()
+        for r in self.db.alle("SELECT liga, MIN(anpfiff) AS erster FROM spiele WHERE datum = ? GROUP BY liga", (heute,)):
+            try:
+                await asyncio.to_thread(self.openmatchday.vorladen, r["liga"], r["erster"])
+            except Exception as ex:  # noqa: BLE001
+                log.info("xG-Form für %s nicht vorgeladen: %s", r["liga"], ex)
 
     def _sicher(self, f):
         """Zusatzabschnitt fürs Datenpaket – ein Fehler darf die Analyse nie aufhalten."""
