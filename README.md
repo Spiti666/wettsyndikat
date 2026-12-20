@@ -8,7 +8,7 @@
 
 ### Funktionen auf einen Blick
 
-- **Zwei Analysten über lokale Logins.** Claude Haiku 5.5 arbeitet mit `medium`, Gemini 4 Neon mit `high`. Die lokale Brücke verwendet das Claude Agent SDK und die Antigravity-CLI. Sie prüft beide Antworten gegen ein JSON-Schema.
+- **Zwei Analysten über lokale Logins.** Claude Opus arbeitet mit `medium`, Gemini 4 Neon mit `high`. Die lokale Brücke verwendet das Claude Agent SDK und die Antigravity-CLI. Sie prüft beide Antworten gegen ein JSON-Schema.
 - **Vier Runden je Spiel.** Auf Analyse, Kritik und Revision folgt das Update mit beiden offiziellen Startelfen. Der Autopilot startet 2,5 Stunden vor Anpfiff, so entfällt der Kaltstart; er greift nur noch, wenn eine Analyse mit weniger als 90 Minuten Vorlauf beginnt.
 - **Daten mit Quelle und Uhrzeit.** FotMob ist die Hauptquelle für Form und Statistik: Spielplan, Tabelle, Heim-/Auswärtsbilanz, Form der letzten fünf Spiele, xG/xGA, Ausfälle, direkte Duelle, Spielhinweise, Belastung, voraussichtliche und offizielle Startelfen. Für die voraussichtliche Startelf ist Kicker die erste Quelle; hat Kicker noch keine, springt FotMob ein (Prognose, sonst letzte Startelf). Alles andere kommt von FotMob, auch die Spielerbewertungen: Ø Saisonnote der erwarteten Elf, beste und schwächste Spieler, Marktwert, Alter und die Saisonnote jedes Verletzten oder Gesperrten. Oddsportal und Tipico liefern Referenz- und Wettquoten.
 - **Konsens, Edge, Mindestquote und Ampel** mit den Regeln E/U/R/S/G/Q/A/L, vollständig im Code berechnet. Beim Unentschieden und bei Außenseitern zählt nur die halbe KI-Abweichung vom Markt; Regel U stoppt unplausible Edges über 15 % und Unentschieden ohne Bestätigung durch Statistikmodell und Elo.
@@ -130,7 +130,7 @@ Die lokale KI-Brücke im Ordner `bridge` verwendet Ihre Anmeldungen in Claude Co
 
 Die Karte **„Analysten“** auf der Übersicht zeigt Modell und Stufe. „KI-Status prüfen“ fragt die lokale Brücke ab. Der jeweilige Anbieter prüft den Login beim tatsächlichen Auftrag.
 
-Die lokalen Analysten erhalten das Datenpaket und liefern JSON nach festem Schema. **Einstellungen → Adapter je Modell** zeigt die Einstellungen `claude-haiku-5-5` mit `medium` und `gemini-4-neon` mit `high`. Die Antigravity-CLI erhält `gemini-4-neon-high`. Für Claude läuft jeder Auftrag mit der konfigurierten Haiku-ID. Haiku ist deutlich günstiger als Opus.
+Die lokalen Analysten erhalten das Datenpaket und liefern JSON nach festem Schema. **Einstellungen → Adapter je Modell** zeigt die Einstellungen `claude-opus-5-5` mit `medium` und `gemini-4-neon` mit `high`. Die Antigravity-CLI erhält `gemini-4-neon-high`. Für Claude läuft jeder Auftrag mit der konfigurierten Opus-ID.
 
 ### 3b. Chrome für die Datenquellen und Tipico
 

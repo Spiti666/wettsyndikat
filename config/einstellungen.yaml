@@ -148,7 +148,7 @@ adapter:                         # pro Modell: lokal (Standard), browser oder ap
 ki:
   bruecke_port: 8767
   Claude:
-    modell: claude-haiku-5-5
+    modell: claude-opus-5-5
     effort: medium
   Gemini:
     modell: gemini-4-neon             # die Brücke sendet gemini-4-neon-high an die CLI
@@ -157,7 +157,7 @@ ki:
 api_modelle:                     # nur relevant, wenn ein Adapter auf „api" steht.
   # Schlüssel werden NICHT gespeichert, sondern aus Umgebungsvariablen gelesen:
   # ANTHROPIC_API_KEY, GEMINI_API_KEY (siehe Anleitung)
-  Claude: claude-haiku-5-5
+  Claude: claude-opus-5-5
   Gemini: gemini-2.5-pro
   websuche: true
 
