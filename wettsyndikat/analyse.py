@@ -28,6 +28,7 @@ from .notaus import NotAus, NotAusAktiv
 from .rechnung import AUSGAENGE, faire_wahrscheinlichkeiten
 from .teams import TeamZuordnung
 from .daten.referenzmaerkte import Referenzmaerkte
+from .daten.openmatchday import OpenMatchday
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,7 @@ class Analyse:
         self.tipico = tipico
         self.teams = teams
         self.referenzmaerkte = Referenzmaerkte(cfg, teams) if teams is not None else None
+        self.openmatchday = OpenMatchday(cfg, teams) if teams is not None else None
         self.sem = asyncio.Semaphore(int(cfg.e("ablauf.max_parallele_spiele", 2)))
         self.aufgaben: dict[str, asyncio.Task] = {}
         limits = db.zustand("limit_modelle", {}) or {}
@@ -232,6 +234,12 @@ class Analyse:
                 weitere = await asyncio.to_thread(self.referenzmaerkte.fuer_spiel, spiel)
             except Exception as ex:  # noqa: BLE001
                 self._log(spiel["id"], f"Weitere Märkte (football-data) nicht lesbar: {ex}", "warnung")
+        xg_form = None
+        if self.openmatchday is not None and self.cfg.e("zusatzdaten.xg_form", True):
+            try:
+                xg_form = await asyncio.to_thread(self.openmatchday.fuer_spiel, spiel)
+            except Exception as ex:  # noqa: BLE001
+                self._log(spiel["id"], f"xG-Form (open-matchday) nicht lesbar: {ex}", "warnung")
         heim_id = auswaerts_id = None
         if pp:
             gen = pp.get("general") or {}
@@ -242,7 +250,7 @@ class Analyse:
             tabelle=tabelle, tabelle_zeit=tab_zeit, spielseite=pp, spielseite_zeit=sp_zeit, aufstellung=auf,
             ligaprofil=_ligaprofil(self.cfg, spiel["liga"]),
             elo=_elo_info(self.cfg, self.teams, spiel["liga"], spiel["heim"], spiel["auswaerts"], tabelle),
-            belastung=belastung, weitere_maerkte=weitere,
+            belastung=belastung, weitere_maerkte=weitere, xg_form=xg_form,
             quotenverlauf=self._sicher(lambda: fruehquoten.verlauf_text(self.db, spiel["id"])),
             rueckblick=self._sicher(lambda: nachbetrachtung.rueckblick_text(self.db, spiel)),
         )

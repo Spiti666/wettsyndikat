@@ -77,7 +77,7 @@ EDITIERBAR: dict[str, type] = {
     "regeln.knapp_ab_edge": float, "modell.elo_anteil": float, "tipps.min_spiele_liga_gewicht": int,
     "fruehquoten.aktiv": bool, "fruehquoten.hintergrund": bool, "fruehquoten.tage_voraus": int, "fruehquoten.referenz_intervall_std": float,
     "fruehquoten.tipico_ab_std": float, "fruehquoten.tipico_intervall_std": float, "fruehquoten.alarm_pp": float,
-    "zusatzdaten.belastung": bool, "zusatzdaten.weitere_maerkte": bool, "zusatzdaten.historie_auffrischen": bool,
+    "zusatzdaten.belastung": bool, "zusatzdaten.weitere_maerkte": bool, "zusatzdaten.historie_auffrischen": bool, "zusatzdaten.xg_form": bool,
     "ablauf.quoten_verlauf_intervall_min": float, "ablauf.aufstellung_pruefen_ab_min": float,
     "modell.tore_modell_anteil": float,
     "tipico_login.aktiv": bool, "tipico_login.minuten_vor_wette": float, "regeln.remis_modell_pflicht": bool,

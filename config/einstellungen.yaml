@@ -84,6 +84,8 @@ zusatzdaten:
   belastung: true                # Ruhetage und Spiele der letzten 14 Tage (FotMob-Teamseiten)
   weitere_maerkte: true          # Über/Unter und Asiatisches Handicap (football-data.co.uk fixtures.csv)
   historie_auffrischen: true     # Spielzeiten für Elo und Ligaprofil einmal am Tag auffrischen
+  xg_form: true                  # xG, Schüsse aufs Tor und Großchancen der letzten Ligaspiele (open-matchday, GitHub)
+  xg_form_spiele: 5              # so viele Ligaspiele je Team
 
 # Frühquoten: schon unter der Woche Quoten lesen und Bewegungen erkennen (nur lesen, setzt nichts)
 fruehquoten:

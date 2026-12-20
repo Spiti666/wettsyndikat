@@ -283,6 +283,16 @@ historie:
     "Serie A": I1
     "LaLiga": SP1
 
+# xG-Form je Spiel (https://github.com/oladeeayo/open-matchday, privat und nicht kommerziell, mit Quellenangabe)
+openmatchday:
+  url: "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/{ordner}/results_{saison}.csv"
+  ligen:
+    "1. Bundesliga": GER_1_bundesliga
+    "2. Bundesliga": GER_2_2-bundesliga
+    "Premier League": ENG_1_premier-league
+    "Serie A": ITA_1_serie-a
+    "LaLiga": ESP_1_la-liga
+
 fotmob:
   seite: fotmob.com
   basis_url: https://www.fotmob.com

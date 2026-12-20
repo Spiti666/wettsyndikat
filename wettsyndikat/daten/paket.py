@@ -12,6 +12,7 @@ from typing import Any
 from .. import modell as M
 from .. import rechnung as R
 from .. import zeit
+from . import openmatchday as OM
 
 NF = "nicht gefunden"
 
@@ -123,7 +124,7 @@ def _fotmob_kontext(spielseite: dict, spiel: dict, teamnamen: dict[str, str]) ->
 def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabelle: dict | None,
                tabelle_zeit: str | None, spielseite: dict | None, spielseite_zeit: str | None,
                aufstellung: dict | None, ligaprofil: str | None = None, elo: dict | None = None,
-               belastung: dict | None = None, weitere_maerkte: dict | None = None,
+               belastung: dict | None = None, weitere_maerkte: dict | None = None, xg_form: dict | None = None,
                quotenverlauf: list[str] | None = None, rueckblick: list[str] | None = None) -> tuple[str, dict]:
     """Liefert (Text für die Modelle, strukturierte Daten fürs Logbuch)."""
     heim, gast = spiel["heim"], spiel["auswaerts"]
@@ -191,6 +192,9 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
     else:
         z.append(f"[Tabelle, Bilanz, Form, xG] {NF}")
     z.append("")
+    if xg_form:
+        z += OM.text(xg_form, heim, gast)
+        z.append("")
     tormodell = M.mit_elo(M.berechne(tabelle, hid, gid) if tabelle else None, elo)
     if tormodell:
         z += M.text(tormodell, heim, gast)
@@ -272,6 +276,7 @@ def baue_paket(*, spiel: dict, referenz: dict | None, tipico: dict | None, tabel
         "referenz": referenz, "tipico": tipico, "fair": fair,
         "aufstellung": aufstellung, "tabelle_zeit": tabelle_zeit, "spielseite_zeit": spielseite_zeit,
         "fotmob_kontext": kontext, "modell": tormodell, "belastung": belastung, "weitere_maerkte": weitere_maerkte,
+        "xg_form": xg_form,
     }
     return "\n".join(z), daten
 

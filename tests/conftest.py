@@ -34,7 +34,7 @@ def cfg(tmp_path) -> Konfig:
                  "vorbereitung.aktiv": False,
                  # keine Netzabrufe für Zusatzdaten in Tests (eigene Tests mit nachgebauten Quellen)
                  "zusatzdaten.belastung": False, "zusatzdaten.weitere_maerkte": False,
-                 "zusatzdaten.historie_auffrischen": False, "fruehquoten.aktiv": False,  # nur explizite Tests mit simulierten Quellen starten sie
+                 "zusatzdaten.historie_auffrischen": False, "zusatzdaten.xg_form": False, "fruehquoten.aktiv": False,  # nur explizite Tests mit simulierten Quellen starten sie
                  "tipico_login.aktiv": False,   # geplante Anmeldeprüfung nur in eigenen Tests (test_23)
                  "tipico_ausfuehrung": True,    # Ausführungstests prüfen den Weg bis Tipico (Papier-Modus: test_24)
                  "vorbereitung.tipico_anmeldung": True,

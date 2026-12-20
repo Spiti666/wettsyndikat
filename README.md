@@ -251,6 +251,8 @@ Das Ligaprofil steht auch im Datenpaket der Analysten. Die Rangliste der Stimmen
 
 **Elo, Belastung, Gewichte je Liga.** Das Statistikmodell mischt das Tormodell (Tabelle, xG) mit Elo (Standard 50 %, am Saisonanfang mehr, Einstellung `modell.elo_anteil`). Elo läuft über alle geladenen Spielzeiten von football-data.co.uk; die Spielzeiten frischt die App einmal am Tag auf. Im Historischen Check senkte Elo den Brier-Score in allen fünf Ligen (Skill gegenüber dem Markt z. B. Bundesliga −6,6 % → −4,7 %, LaLiga −6,9 % → −5,0 %). Das Datenpaket nennt zusätzlich die Belastung beider Teams (Ruhetage, Pflichtspiele der letzten 14 Tage, nächstes Spiel inklusive Europapokal und Pokal, von den FotMob-Teamseiten). Das Gewicht des Modells im Prognose-Tipp lernt die App ab 20 Spielen je Liga getrennt (`tipps.min_spiele_liga_gewicht`).
 
+**xG-Form der letzten Ligaspiele (open-matchday).** FotMob liefert nur das xG der ganzen Saison. Zusätzlich liest die App aus [open-matchday](https://github.com/oladeeayo/open-matchday) (freie CSV-Dateien je Liga, täglich um 00:00 UTC aus FotMob, Flashscore, ESPN u. a. neu gebaut; privat und nicht kommerziell mit Quellenangabe nutzbar) die letzten fünf Ligaspiele beider Teams: Ø xG und xGA, Ø Tore in diesen Spielen, Ø Schüsse aufs Tor, Ø Großchancen, jedes Spiel mit Ergebnis und xG und eine Einordnung, ob ein Team mindestens 1,5 Tore mehr oder weniger erzielt bzw. kassiert hat, als seine Chancen hergaben („hält oft nicht an“). Der Abschnitt steht im Datenpaket der Analysten; ins Tormodell fließt er nicht ein. xG gibt es bei open-matchday nur für etwa 50–75 % der Spiele und für einige Teams gar nicht (z. B. Man Utd, Man City, Atlético) – dann nennt der Abschnitt „kein xG“ und die Schüsse aufs Tor. Reine HTTP-Abfrage, sechs Stunden zwischengespeichert; ist die Quelle weg, fehlt nur der Abschnitt. Schalter `zusatzdaten.xg_form`, Anzahl `zusatzdaten.xg_form_spiele`, Ligen in `config/selektoren.yaml` unter `openmatchday`.
+
 **Weitere Märkte (nur Papier).** Jede Tippkarte und jedes Spieldetail zeigen:
 - **Doppelte Chance** 1X, 12, X2 als Splitwette: Der Einsatz wird so auf zwei 1X2-Tipps bei Tipico verteilt, dass beide gleich zahlen. Diese Quote ist bei Tipico wirklich erreichbar.
 - **Über/Unter 2,5** und **Asiatisches Handicap** mit Marktquote aus `fixtures.csv` von football-data.co.uk (erscheint meist ein bis drei Tage vor dem Spiel) und der Modellschätzung samt Edge.
@@ -480,7 +482,7 @@ tipico\
 │  ├─ autopilot.py   Spieltag laden, Analyse 150 Min. vor Anpfiff, automatisch setzen
 │  ├─ ki.py          Client der KI-Brücke (Start, Status, Aufträge)
 │  ├─ adapter\       Claude und Gemini: lokal (Brücke), Browser oder API
-│  ├─ daten\         FotMob (Spielplan, Kalender, Belastung), Kicker, Oddsportal, weitere Märkte, Datenpaket
+│  ├─ daten\         FotMob (Spielplan, Kalender, Belastung), Kicker, Oddsportal, weitere Märkte, xG-Form (open-matchday), Datenpaket
 │  ├─ tipico\        Ausführung nach Abschnitt 7.2
 │  └─ web\           Oberfläche (mit Länderflaggen aus ProphitBet, MIT-Lizenz)
 ├─ tests\            Abnahmetests (siehe TESTBERICHT.md)

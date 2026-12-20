@@ -1648,7 +1648,8 @@ async function renderEinstellungen() {
       <div class="karte"><h2>Zusatzdaten</h2>
         ${[["zusatzdaten.belastung", "Belastung lesen (Ruhetage, Spiele in 14 Tagen)", "FotMob-Teamseiten, alle Wettbewerbe"],
            ["zusatzdaten.weitere_maerkte", "Über/Unter und Handicap lesen", "football-data.co.uk, nur Papier"],
-           ["zusatzdaten.historie_auffrischen", "Spielzeiten täglich auffrischen", "für Elo und Ligaprofil"]].map(([pfad, name, erkl]) => {
+           ["zusatzdaten.historie_auffrischen", "Spielzeiten täglich auffrischen", "für Elo und Ligaprofil"],
+           ["zusatzdaten.xg_form", "xG-Form der letzten Ligaspiele lesen", "open-matchday (GitHub), nur Information"]].map(([pfad, name, erkl]) => {
           const v = !!holeWert(W, pfad);
           return `<label class="check"><input type="checkbox" data-pfad="${pfad}" data-alt="${v}" ${v ? "checked" : ""}> ${esc(name)}</label><p class="klein leise">${esc(erkl)}</p>`; }).join("")}</div>
     </div>
