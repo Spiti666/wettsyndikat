@@ -21,6 +21,18 @@ def _csv(zeilen):
     return KOPF + "".join(z + "\n" for z in zeilen)
 
 
+def _quelle(dateien, urls=None):
+    """Nachgebautes GitHub: Saison-Kürzel → Zeilen; fehlende Dateien wie dort mit 404."""
+    def holen(url):
+        if urls is not None:
+            urls.append(url)
+        for saison, zeilen in dateien.items():
+            if url.endswith(f"_{saison}.csv"):
+                return _csv(zeilen)
+        raise OSError("404 Not Found")
+    return holen
+
+
 ZEILEN = [
     # Schalke: fünf Spiele vor dem 20.12., eines ohne xG; am 20.12. selbst und danach zählt nichts
     '1,2026-11-01,15:30,FC Schalke 04,VfB Stuttgart,1,0,H,4,3,0.8,1.2,1,2,"50",openligadb',
@@ -43,11 +55,7 @@ SPIEL = {"liga": "1. Bundesliga", "heim": "Schalke 04", "auswaerts": "Borussia D
 @pytest.fixture
 def om(cfg):
     urls = []
-
-    def holen(url):
-        urls.append(url)
-        return _csv(ZEILEN)
-    o = OM.OpenMatchday(cfg, TeamZuordnung(cfg), holen=holen)
+    o = OM.OpenMatchday(cfg, TeamZuordnung(cfg), holen=_quelle({"2627": ZEILEN}, urls))
     o.urls = urls
     return o
 
@@ -62,8 +70,8 @@ def test_zeile_liest_werte_und_luecken():
 
 def test_letzte_fuenf_spiele_vor_dem_anpfiff(om):
     f = om.fuer_spiel(SPIEL)
-    assert om.urls == ["https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/"
-                       "GER_1_bundesliga/results_2627.csv"]
+    basis = "https://raw.githubusercontent.com/oladeeayo/open-matchday/master/data/GER_1_bundesliga/results_"
+    assert om.urls == [basis + "2627.csv", basis + "2526.csv"]       # Dortmund hat nur 2 Spiele: Vorsaison versucht
     h = f["heim"]
     assert h["name"] == "FC Schalke 04" and h["anzahl"] == 5
     assert [s["datum"] for s in h["spiele"]] == ["2026-11-08", "2026-11-22", "2026-11-29", "2026-12-06", "2026-12-13"]
@@ -78,7 +86,7 @@ def test_letzte_fuenf_spiele_vor_dem_anpfiff(om):
     assert h["aufs_tor"] == pytest.approx((6 + 5 + 4 + 7 + 1) / 5)
     g = f["auswaerts"]
     assert g["anzahl"] == 2 and g["mit_xg"] == 0 and g["xg"] is None and g["tore_minus_xg"] is None
-    assert om.fuer_spiel(SPIEL)["heim"]["anzahl"] == 5 and len(om.urls) == 1               # zwischengespeichert
+    assert om.fuer_spiel(SPIEL)["heim"]["anzahl"] == 5 and len(om.urls) == 2               # zwischengespeichert
 
 
 def test_text_fuers_datenpaket(om):
@@ -123,8 +131,9 @@ async def test_analyse_holt_xg_form_nur_wenn_eingeschaltet(cfg, db, monkeypatch)
     an = Analyse(cfg, db, None, NotAus(), FakeFotMob(), FakeOdds(), FakeTipico(), TeamZuordnung(cfg))
     anpfiff = (datetime.now(timezone.utc) + timedelta(minutes=180)).date()
     vorher = (anpfiff - timedelta(days=7)).isoformat()
-    an.openmatchday.holen = lambda url: _csv(
-        [f'1,{vorher},15:30,FC Schalke 04,VfB Stuttgart,2,1,H,6,3,1.9,0.8,3,1,"1,2,3",openligadb'])
+    saison = OM.saison_codes(anpfiff, 1)[0]
+    an.openmatchday.holen = _quelle(
+        {saison: [f'1,{vorher},15:30,FC Schalke 04,VfB Stuttgart,2,1,H,6,3,1.9,0.8,3,1,"1,2,3",openligadb']})
 
     async def ohne_kicker(*a, **k):
         return None
@@ -140,3 +149,42 @@ async def test_analyse_holt_xg_form_nur_wenn_eingeschaltet(cfg, db, monkeypatch)
     an.openmatchday.holen = lambda url: (_ for _ in ()).throw(OSError("offline"))
     text, paket = await an.datenpaket(spiel)                        # Quelle weg: Analyse läuft weiter
     assert "[xG-Form" not in text and paket["xg_form"] is None
+
+
+# -- läuft von selbst: tägliche Aktualisierung und Saisonwechsel (Wunsch des Nutzers, 20.12.2026) --
+def test_neue_daten_werden_von_selbst_nachgeladen(cfg, monkeypatch):
+    uhr = [1000.0]
+    monkeypatch.setattr(OM.time, "monotonic", lambda: uhr[0])
+    dateien = {"2627": ZEILEN[:3]}
+    urls = []
+    o = OM.OpenMatchday(cfg, TeamZuordnung(cfg), holen=_quelle(dateien, urls))
+    assert o.fuer_spiel(SPIEL)["heim"]["anzahl"] == 3
+    dateien["2627"] = ZEILEN                                      # open-matchday hat neu gebaut
+    uhr[0] += OM.MAX_ALTER - 60
+    assert o.fuer_spiel(SPIEL)["heim"]["anzahl"] == 3             # noch zwischengespeichert
+    uhr[0] += 120
+    assert o.fuer_spiel(SPIEL)["heim"]["anzahl"] == 5             # nach drei Stunden von selbst neu geholt
+    assert OM.MAX_ALTER == 3 * 3600
+
+
+def test_saisonbeginn_fuellt_mit_vorsaison_auf(cfg):
+    neu = ['1,2027-08-28,20:30,FC Schalke 04,VfB Stuttgart,1,0,H,4,3,1.4,0.5,2,1,"50",openligadb',
+           '2,2027-09-04,15:30,SC Freiburg,FC Schalke 04,2,2,D,5,5,1.6,1.7,2,2,"1,2,3,4",openligadb']
+    alt = ['30,2027-05-01,15:30,FC Schalke 04,Hamburger SV,0,1,A,2,4,0.6,1.3,0,2,"70",openligadb',
+           '31,2027-05-08,15:30,RB Leipzig,FC Schalke 04,3,0,H,8,1,2.5,0.3,4,0,"1,2,3",openligadb',
+           '32,2027-05-15,15:30,FC Schalke 04,1. FC Köln,1,1,D,3,3,,,,,"5,6",fd.co.uk',
+           '33,2027-05-22,15:30,FC Augsburg,FC Schalke 04,0,2,A,2,5,0.7,1.8,1,3,"7,8",openligadb',
+           '34,2027-05-29,15:30,FC Schalke 04,Borussia Dortmund,1,3,A,3,6,0.9,2.2,1,4,"1,2,3,4",openligadb']
+    o = OM.OpenMatchday(cfg, TeamZuordnung(cfg), holen=_quelle({"2728": neu, "2627": alt}))
+    f = o.fuer_spiel({**SPIEL, "auswaerts": "Hamburger SV", "anpfiff": "2027-09-12T15:30:00+00:00"})
+    assert [s["datum"] for s in f["heim"]["spiele"]] == ["2027-05-15", "2027-05-22", "2027-05-29",
+                                                         "2027-08-28", "2027-09-04"]
+    assert f["auswaerts"]["anzahl"] == 1                          # HSV nur aus der Vorsaison bekannt
+
+
+def test_neue_saison_noch_nicht_da_nimmt_vorsaison(cfg):
+    urls = []
+    o = OM.OpenMatchday(cfg, TeamZuordnung(cfg), holen=_quelle({"2627": ZEILEN}, urls))
+    f = o.fuer_spiel({**SPIEL, "anpfiff": "2027-07-20T17:30:00+00:00"})   # Juli: Saison 27/28, Datei fehlt
+    assert urls[0].endswith("_2728.csv") and urls[1].endswith("_2627.csv")
+    assert f["heim"]["anzahl"] == 5 and f["heim"]["spiele"][-1]["datum"] == "2026-12-20"

@@ -8,8 +8,15 @@ Flashscore, ESPN und weiteren freien Quellen, täglich um 00:00 UTC neu gebaut).
 FotMob liefert der App nur das xG der ganzen Saison. Hieraus kommt zusätzlich, wie ein
 Team in den letzten Ligaspielen gespielt hat und ob es dabei mehr oder weniger Tore
 erzielt bzw. kassiert hat, als seine Chancen hergaben. Nur Information für die
-Analysten; ins Tormodell fließt es nicht ein. Reine HTTP-Abfrage, kein Chrome, einige
-Stunden zwischengespeichert. Fehlt etwas, bleibt der Abschnitt einfach weg.
+Analysten; ins Tormodell fließt es nicht ein. Reine HTTP-Abfrage, kein Chrome.
+
+Alles läuft von selbst, ohne Zutun des Nutzers:
+- open-matchday baut die Dateien täglich neu (meist mittags UTC, dazu Nachträge). Die App
+  holt die Datei bei einer Analyse neu, sobald ihre Kopie älter als drei Stunden ist.
+- Die Saison ergibt sich aus dem Datum (ab Juli die neue). Gibt es die neue Datei noch nicht
+  oder hat ein Team darin noch keine fünf Spiele, füllt die App mit der Vorsaison auf,
+  solange open-matchday sie noch anbietet.
+- Fehlt etwas, bleibt der Abschnitt einfach weg.
 
 Nutzung privat und nicht kommerziell mit Quellenangabe (Bedingung von open-matchday).
 """
@@ -37,8 +44,8 @@ ORDNER = {
     "Serie A": "ITA_1_serie-a",
     "LaLiga": "ESP_1_la-liga",
 }
-MAX_ALTER = 6 * 3600
-QUELLE = "open-matchday (GitHub; Daten aus FotMob, Flashscore, ESPN u. a., täglich 00:00 UTC)"
+MAX_ALTER = 3 * 3600
+QUELLE = "open-matchday (GitHub; Daten aus FotMob, Flashscore, ESPN u. a., täglich aktualisiert)"
 AUFFAELLIG = 1.5        # ab so vielen Toren Abweichung von xG (Summe über die Spiele) wird es erwähnt
 
 
@@ -84,7 +91,7 @@ class OpenMatchday:
         self.cfg = cfg
         self.teams = teams
         self.holen = holen or self._holen
-        self._stand: dict[str, tuple[float, list[dict]]] = {}
+        self._stand: dict[tuple[str, str], tuple[float, list[dict]]] = {}
 
     @staticmethod
     def _holen(url: str) -> str:
@@ -96,26 +103,36 @@ class OpenMatchday:
     def _ordner(self, liga: str) -> str | None:
         return (self.cfg.sel("openmatchday.ligen") or ORDNER).get(liga)
 
-    def spiele(self, liga: str, heute: date | None = None) -> list[dict]:
-        """Alle gespielten Partien der laufenden Saison einer Liga (leer, wenn nicht erreichbar)."""
-        ordner = self._ordner(liga)
-        if not ordner:
-            return []
-        alt = self._stand.get(ordner)
+    def _datei(self, ordner: str, saison: str) -> list[dict]:
+        """Eine Saisondatei (zwischengespeichert; leer, wenn es sie nicht gibt oder sie nicht erreichbar ist)."""
+        alt = self._stand.get((ordner, saison))
         if alt and time.monotonic() - alt[0] < MAX_ALTER:
             return alt[1]
-        saison = saison_codes(heute or zeit.jetzt().date(), 1)[0]
         url = (self.cfg.sel("openmatchday.url") or URL).format(ordner=ordner, saison=saison)
         try:
             liste = [z for z in (zeile(r) for r in csv.DictReader(io.StringIO(self.holen(url)))) if z]
         except Exception as ex:  # noqa: BLE001 – Zusatzinformation, darf die Analyse nie aufhalten
-            log.info("open-matchday %s nicht erreichbar: %s", ordner, ex)
+            log.info("open-matchday %s %s nicht erreichbar: %s", ordner, saison, ex)
             if alt:
                 return alt[1]
-            self._stand[ordner] = (time.monotonic() - MAX_ALTER + 600, [])   # in zehn Minuten erneut versuchen
+            self._stand[(ordner, saison)] = (time.monotonic() - MAX_ALTER + 600, [])   # in zehn Minuten erneut
             return []
-        self._stand[ordner] = (time.monotonic(), liste)
+        self._stand[(ordner, saison)] = (time.monotonic(), liste)
         return liste
+
+    def spiele(self, liga: str, heute: date | None = None, *, vorsaison: bool = False) -> list[dict]:
+        """Gespielte Partien der laufenden Saison einer Liga (leer, wenn nicht erreichbar).
+
+        Mit ``vorsaison`` (oder wenn die laufende Saison noch fehlt) kommen die Spiele der Vorsaison dazu.
+        """
+        ordner = self._ordner(liga)
+        if not ordner:
+            return []
+        jetzt, vorher = saison_codes(heute or zeit.jetzt().date(), 2)
+        aktuell = self._datei(ordner, jetzt)
+        if aktuell and not vorsaison:
+            return aktuell
+        return self._datei(ordner, vorher) + aktuell
 
     def name_in(self, team: str, namen: set[str]) -> str | None:
         """Unser Teamname → Schreibweise bei open-matchday (genau, sonst eindeutig ähnlich)."""
@@ -157,6 +174,14 @@ class OpenMatchday:
             "grosschancen_gegen": _schnitt([x["grosschancen_gegen"] for x in gc]),
         }
 
+    def _zu_wenig(self, spiele: list[dict], spiel: dict, vor: date, anzahl: int) -> bool:
+        namen = {s["heim"] for s in spiele} | {s["gast"] for s in spiele}
+        for team in (spiel["heim"], spiel["auswaerts"]):
+            name = self.name_in(team, namen)
+            if not name or sum(1 for s in spiele if s["datum"] < vor and name in (s["heim"], s["gast"])) < anzahl:
+                return True
+        return False
+
     def fuer_spiel(self, spiel: dict, anzahl: int | None = None) -> dict | None:
         """xG-Form beider Teams vor dem Spiel – oder ``None``, wenn die Liga oder Teams fehlen."""
         anzahl = int(anzahl or self.cfg.e("zusatzdaten.xg_form_spiele", 5) or 5)
@@ -164,6 +189,8 @@ class OpenMatchday:
         spiele = self.spiele(spiel["liga"], vor)
         if not spiele:
             return None
+        if self._zu_wenig(spiele, spiel, vor, anzahl):   # Saisonbeginn: mit der Vorsaison auffüllen
+            spiele = self.spiele(spiel["liga"], vor, vorsaison=True) or spiele
         namen = {s["heim"] for s in spiele} | {s["gast"] for s in spiele}
         aus: dict[str, Any] = {}
         for key, team in (("heim", spiel["heim"]), ("auswaerts", spiel["auswaerts"])):
