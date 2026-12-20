@@ -120,7 +120,7 @@ async def test_kritik_runde_und_verlauf(cfg, db, fake):
     assert text.startswith("Größte Meinungsverschiedenheit")
     req = fake.anfragen[-1]
     assert req["task"] == "kritik" and req["provider"] == "claude"
-    assert req["model"] == "claude-opus-5-5" and req["effort"] == "medium"
+    assert req["model"] == "claude-haiku-5-5" and req["effort"] == "medium"
     assert "fallback_model" not in req
     assert "BISHERIGER VERLAUF" in req["prompt"] and "Meine Runde-1-Antwort" in req["prompt"]
 

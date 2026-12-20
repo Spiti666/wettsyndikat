@@ -14,7 +14,7 @@ Du arbeitest am bestehenden Projekt Wettsyndikat im geöffneten Repository. Wett
 
 | Analyst | Konfigurierte Modell-ID | Stufe | Verbindung |
 | --- | --- | --- | --- |
-| Claude Opus | `claude-opus-5-5` | `medium` | Claude Agent SDK mit lokalem Claude-Code-Login |
+| Claude Haiku | `claude-haiku-5-5` | `medium` | Claude Agent SDK mit lokalem Claude-Code-Login |
 | Gemini 4 Neon | `gemini-4-neon` | `high` | Antigravity-CLI mit lokalem Google-Login. Der CLI-Auftrag verwendet `gemini-4-neon-high`. |
 
 Für neue Analysen gelten diese beiden Modelle. Beide starten mit 50 % Konsensgewicht. Jede Runde verwendet eigene gültige Antworten der beiden Analysten. Runde 2 und 3 enthalten nur die für die aktuelle Debatte vorgesehenen Beiträge. Bei einem Ausfall ist der Modellfehler sichtbar und die Analyse bleibt unvollständig. Die lokale Brücke verwendet die konfigurierten IDs direkt. Historische Spieltage und der CSV-Export können weiterhin GPT-Daten enthalten.
