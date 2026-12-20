@@ -151,8 +151,8 @@ ki:
     modell: claude-opus-5-5
     effort: medium
   Gemini:
-    modell: gemini-4-neon             # die Brücke sendet gemini-4-neon-high an die CLI
-    effort: high
+    modell: gemini-4-neon             # die Brücke sendet gemini-4-neon-<effort> an die CLI
+    effort: medium
 
 api_modelle:                     # nur relevant, wenn ein Adapter auf „api" steht.
   # Schlüssel werden NICHT gespeichert, sondern aus Umgebungsvariablen gelesen:

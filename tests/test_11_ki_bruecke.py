@@ -96,13 +96,13 @@ async def test_analyse_wird_zum_gueltigen_datenblock(cfg, db, fake):
     spiel_anlegen(db)
     ad = LokalAdapter("Gemini", cfg, db, NotAus())
     await ad.oeffnen("1001")
-    assert ad.modellname_ui == "gemini-4-neon · high" and ad.chat_url == "lokal://Gemini/1001"
+    assert ad.modellname_ui == "gemini-4-neon · medium" and ad.chat_url == "lokal://Gemini/1001"
     text = await ad.senden("Analysiere. Format: DATENBLOCK START {…} DATENBLOCK ENDE", 60)
     pr = datenblock.pruefe(text, modell="Gemini", erlaubte_runden=(1,), fair_prozent=FAIR)
     assert pr.gueltig, pr.fehler
     req = fake.anfragen[-1]
     assert req["provider"] == "gemini" and req["task"] == "analyse"
-    assert req["model"] == "gemini-4-neon" and req["effort"] == "high" and req["timeout_ms"] == 60000
+    assert req["model"] == "gemini-4-neon" and req["effort"] == "medium" and req["timeout_ms"] == 60000
     assert "unabhängiger Analyst" in req["system"] and "begruendung" in req["prompt"]
     assert "fallback_model" not in req
     d = DENKEN[("1001", "Gemini")]
